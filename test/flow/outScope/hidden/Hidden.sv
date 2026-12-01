@@ -109,3 +109,23 @@ top::OB ::= w::OBT
   q.obK = top.obK;
   forwards to obLeaf();
 }
+
+-- A translation attribute of HVCore (see SharingCyclesValue.sv) that is not in scope at
+-- flow:outScope.  Like flow:tvCore, its flow type includes an inherited attribute of its value.
+nonterminal HVOut;
+attribute hvEnv occurs on HVOut;
+synthesized attribute hvOutV::Integer occurs on HVOut;
+flowtype hvOutV {hvEnv} on HVOut;
+translation attribute hvU::HVOut occurs on HVCore;
+flowtype hvU {hvEnv, hvU.hvEnv} on HVCore;
+
+production hvOutLit
+top::HVOut ::= i::Integer
+{
+  top.hvOutV = i + top.hvEnv;
+}
+aspect production hvCoreLit
+top::HVCore ::= i::Integer
+{
+  top.hvU = hvOutLit(i);
+}

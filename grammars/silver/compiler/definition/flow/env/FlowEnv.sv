@@ -20,7 +20,7 @@ data nonterminal FlowEnv with
   synTree, inhTree, defTree, fwdTree, prodTree, implTree, implOfTree, fwdInhTree, refTree,
   sharedRefTree, refPossibleDecSiteTree, refDecSiteTree, sharedIntoTree, sigShareTree,
   localInhTree, localTree, nonSuspectTree, hostSynTree, specTree,
-  prodGraphTree;
+  prodGraphTree, transAttrTree;
 
 synthesized attribute synTree :: EnvTree<FlowDef>;
 synthesized attribute inhTree :: EnvTree<FlowDef>;
@@ -42,6 +42,7 @@ synthesized attribute nonSuspectTree :: EnvTree<[String]>;
 synthesized attribute hostSynTree :: EnvTree<FlowDef>;
 synthesized attribute specTree :: EnvTree<(String, [String], [String])>;
 synthesized attribute prodGraphTree :: EnvTree<FlowDef>;
+synthesized attribute transAttrTree :: EnvTree<FlowDef>;
 
 abstract production flowEnv
 top::FlowEnv ::=
@@ -69,7 +70,15 @@ top::FlowEnv ::=
   top.hostSynTree = directBuildTree(d.hostSynTreeContribs);
   top.specTree = directBuildTree(specContribs);
   top.prodGraphTree = directBuildTree(d.prodGraphContribs);
+  top.transAttrTree = directBuildTree(d.transAttrContribs);
 }
+
+-- Is attr the full name of a translation attribute that e's grammars declare?  A grammar's flowEnv
+-- covers every grammar that it imports, transitively, and so the translation attributes that the
+-- productions applied in it access, in scope there or not, apart from those that aspects in other
+-- grammars access.
+fun isTranslationAttrIn Boolean ::= attr::String  e::FlowEnv =
+  !null(searchEnvTree(attr, e.transAttrTree));
 
 
 -- synthesized equation in a production

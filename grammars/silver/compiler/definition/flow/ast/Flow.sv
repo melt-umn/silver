@@ -83,17 +83,20 @@ monoid attribute sigShareContribs :: [(String, String, VertexType)];
 {-- lookup (prod, decoration site) to find the trees shared there, and whether the sharing is unconditional -}
 monoid attribute sharedIntoContribs :: [(String, (VertexType, Boolean))];
 
+{-- lookup (attribute) to find whether it is a translation attribute, where it may not be in scope -}
+monoid attribute transAttrContribs :: [(String, FlowDef)];
+
 attribute
   synTreeContribs, inhTreeContribs, defTreeContribs,
   fwdTreeContribs, fwdInhTreeContribs, localInhTreeContribs, localTreeContribs, prodTreeContribs, implTreeContribs,
   prodGraphContribs, hostSynTreeContribs, nonSuspectContribs,
-  refPossibleDecSiteContribs, refDecSiteContribs, sigShareContribs, sharedIntoContribs
+  refPossibleDecSiteContribs, refDecSiteContribs, sigShareContribs, sharedIntoContribs, transAttrContribs
   occurs on FlowDefs, FlowDef;
 propagate
   synTreeContribs, inhTreeContribs, defTreeContribs,
   fwdTreeContribs, fwdInhTreeContribs, localInhTreeContribs, localTreeContribs, prodTreeContribs, implTreeContribs,
   prodGraphContribs, hostSynTreeContribs, nonSuspectContribs,
-  refPossibleDecSiteContribs, refDecSiteContribs, sigShareContribs, sharedIntoContribs
+  refPossibleDecSiteContribs, refDecSiteContribs, sigShareContribs, sharedIntoContribs, transAttrContribs
   on FlowDefs;
 
 abstract production consFlow
@@ -129,6 +132,7 @@ top::FlowDef ::=
   top.refDecSiteContribs := [];
   top.sigShareContribs := [];
   top.sharedIntoContribs := [];
+  top.transAttrContribs := [];
   -- require prodGraphContibs, flowEdges
 }
 
@@ -162,6 +166,19 @@ top::FlowDef ::= dispatchSig::String  prod::String  sigNames::[String]  extraSig
 {
   top.implTreeContribs := [(dispatchSig, prod, sigNames)];
   top.prodGraphContribs := [(dispatchSig, top)];
+  top.flowEdges = error("Internal compiler error: this sort of def should not be in a context where edges are requested.");
+}
+
+{--
+ - Declaration of a translation attribute.
+ -
+ - @param attr  the full name of the translation attribute
+ -}
+abstract production transAttrFlowDef
+top::FlowDef ::= attr::String
+{
+  top.transAttrContribs := [(attr, top)];
+  top.prodGraphContribs := [];
   top.flowEdges = error("Internal compiler error: this sort of def should not be in a context where edges are requested.");
 }
 

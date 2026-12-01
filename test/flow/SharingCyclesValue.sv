@@ -236,3 +236,16 @@ top::OTExpr ::= a::OTExpr
   top.otTrans = otUsesK(@y);
 }
 }
+
+-- For flow:outScope, which shares trees of HVCore into productions of flow:outScope:mid whose
+-- equations use hvU, a translation attribute of flow:outScope:hidden.
+nonterminal HVCore;
+inherited attribute hvEnv::Integer occurs on HVCore;
+synthesized attribute hvVal::Integer occurs on HVCore;
+flowtype hvVal {hvEnv} on HVCore;
+
+abstract production hvCoreLit
+top::HVCore ::= i::Integer
+{
+  top.hvVal = i + top.hvEnv;
+}
