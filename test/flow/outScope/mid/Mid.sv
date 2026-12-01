@@ -91,3 +91,24 @@ top::OB ::= z::OB
   forwards to osHid(@y, true);
 }
 }
+
+-- Productions whose equation for c depends on d.hvU, a translation attribute that is not in scope
+-- at flow:outScope: on its value in hvPick, and on its attribute hvOutV in hvPickV.
+production hvPick
+top::HVCore ::= c::HVCore  d::HVCore
+{
+  c.hvEnv = case d.hvU of hvOutLit(n) -> n | _ -> 0 end;
+  d.hvEnv = top.hvEnv;
+  d.hvU.hvEnv = c.hvVal;
+  top.hvVal = c.hvVal;
+  forwards to hvCoreLit(0);
+}
+production hvPickV
+top::HVCore ::= c::HVCore  d::HVCore
+{
+  c.hvEnv = d.hvU.hvOutV;
+  d.hvEnv = top.hvEnv;
+  d.hvU.hvEnv = c.hvVal;
+  top.hvVal = c.hvVal;
+  forwards to hvCoreLit(0);
+}

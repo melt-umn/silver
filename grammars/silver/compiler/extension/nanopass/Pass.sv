@@ -74,6 +74,8 @@ top::AGDcl ::= 'translation' 'pass' 'attribute' a::Name 'to' target::QName ';'
     if null(searchEnvTree(target.name, top.compiledGrammars))
     then [errFromOrigin(target, "Target grammar '" ++ target.name ++ "' not found.")]
     else [];
+  -- See isTranslationAttrIn.
+  top.flowDefs <- [transAttrFlowDef(fName)];
 
   forwards to
     defsAGDcl(

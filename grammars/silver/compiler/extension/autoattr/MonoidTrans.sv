@@ -26,6 +26,8 @@ top::AGDcl ::= 'monoid' 'translation' 'attribute' a::Name tl::BracketedOptTypeEx
     if length(getAttrDclAll(fName, top.env)) > 1
     then [errFromOrigin(a, "Attribute '" ++ fName ++ "' is already bound.")]
     else [];
+  -- See isTranslationAttrIn.
+  top.flowDefs <- [transAttrFlowDef(fName)];
   
   local errCheck1 :: TypeCheck = check(e.typerep, te.typerep);
   top.errors <-

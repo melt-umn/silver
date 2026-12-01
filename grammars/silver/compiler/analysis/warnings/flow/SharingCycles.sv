@@ -2,7 +2,7 @@ grammar silver:compiler:analysis:warnings:flow;
 
 import silver:util:graph as g;
 import silver:compiler:definition:flow:driver only
-  edgeMap, tileEdgeMap, unstitchedGraph, fromSigVertex, isTranslationAttr, isSigVertex, hasOwnInhEq,
+  edgeMap, tileEdgeMap, unstitchedGraph, fromSigVertex, isSigVertex, hasOwnInhEq,
   isConstructionVertex, vertexSet;
 
 synthesized attribute warnSharingCycles :: Boolean occurs on CmdArgs;
@@ -35,12 +35,11 @@ Either<String  Decorated CmdArgs> ::= args::[String]
 function sharingSiteDependsOnInh
 (Boolean ::= String) ::=
   ref::VertexType  decSite::VertexType  graph::ProductionGraph  prodGraphs::EnvTree<ProductionGraph>  flowEnv::FlowEnv
-  realEnv::Env
 {
   local refDeps :: set:Set<FlowVertex> = expandGraph(ref.eqDeps ++ ref.outerEqDeps, graph);
   -- The paths of decoration sites from decSite, found once for all attributes.
   local paths :: DecSitePaths = findDecSitePaths(graph.prod, decSite, flowEnv, prodGraphs);
-  return decSiteDependsOnInh(ref, decSite, graph, prodGraphs, flowEnv, realEnv, refDeps, paths, _);
+  return decSiteDependsOnInh(ref, decSite, graph, prodGraphs, flowEnv, refDeps, paths, _);
 }
 
 {--
@@ -53,7 +52,7 @@ function sharingSiteDependsOnInh
 function decSiteDependsOnInh
 Boolean ::=
   ref::VertexType  decSite::VertexType  graph::ProductionGraph  prodGraphs::EnvTree<ProductionGraph>  flowEnv::FlowEnv
-  realEnv::Env  refDeps::set:Set<FlowVertex>  paths::DecSitePaths  i::String
+  refDeps::set:Set<FlowVertex>  paths::DecSitePaths  i::String
 {
   local target :: FlowVertex = ref.inhVertex(i);
   -- Only what the decoration site itself supplies for i: its inherited vertex also reaches the tree
@@ -70,7 +69,7 @@ Boolean ::=
     set:contains(target, expandGraph(map(ref.synVertex, transAttrPrefixes(i)), graph));
   return
     set:contains(target, expandGraph(deps, graph)) &&
-    (!valueReaches || set:contains(target, expandGraph(valueFreeDeps(graph, flowEnv, realEnv, deps), graph)));
+    (!valueReaches || set:contains(target, expandGraph(valueFreeDeps(graph, flowEnv, deps), graph)));
 }
 
 -- The translation attributes that the inherited attribute attr of a tree is on, named as on that
@@ -98,7 +97,7 @@ top::Expr ::= '@' e::Expr
     | _, just(localVertexType(fName)) when isForwardProdAttr(top.frame.fullName, fName, top.flowEnv) -> []
     | just(decSite), just(ref) when top.config.warnSharingCycles ->
       let dependsOnInh :: (Boolean ::= String) =
-            sharingSiteDependsOnInh(ref, decSite, top.frame.flowGraph, myGraphs, top.flowEnv, top.env)
+            sharingSiteDependsOnInh(ref, decSite, top.frame.flowGraph, myGraphs, top.flowEnv)
       in flatMap(\ i::String ->
         -- A tree that has i by the time it is shared here needs no override: from an equation on it
         -- or on a tree shared into it, or from every sharing site of a child shared through the
@@ -127,7 +126,7 @@ top::AppExpr ::= e::Expr
     | just(decSite), just(ref)
         when top.config.warnSharingCycles && sigIsShared && isForwardParam ->
       let dependsOnInh :: (Boolean ::= String) =
-            sharingSiteDependsOnInh(ref, decSite, top.frame.flowGraph, myGraphs, top.flowEnv, top.env)
+            sharingSiteDependsOnInh(ref, decSite, top.frame.flowGraph, myGraphs, top.flowEnv)
       in flatMap(\ i::String ->
         if !hasInhBeforeSharing(top.frame.fullName, ref, i, top.flowEnv, top.env)
         && decSiteHasInhEq(top.frame.fullName, decSite, i, myGraphs, myFlow, top.flowEnv, top.env)
@@ -161,9 +160,10 @@ fun suppliedInhDeps
          -- attribute of it is still followed.
          if isFwdProdAttrVertex(graph.prod, vt, flowEnv) then filter(\ s::PathStep -> !sharesTreeItself(s), steps)
          else steps))
-  -- A cut is back at a vertex type on the path.  Under a renamed attribute, possible only with a
-  -- cycle of decoration sites through a translation attribute, the cut loses that vertex type's
-  -- equation.
+  -- A cut is back at a vertex type on the path.  A cut under a renamed attribute loses that vertex
+  -- type's equation, but it needs a cycle of decoration sites through a translation attribute, and
+  -- so a nonterminal that translates to itself, for which no flow types are inferred at all (see
+  -- transAttrOccursCycle in FlowTypes.sv).
   | pathCut(_) -> []
   end;
 
@@ -201,7 +201,7 @@ fun stepSuppliedInhDeps
  - needs only inherited attributes of the tree that the translation attribute is on.
  -}
 function valueFreeDeps
-[FlowVertex] ::= graph::ProductionGraph  flowEnv::FlowEnv  realEnv::Env  deps::[FlowVertex]
+[FlowVertex] ::= graph::ProductionGraph  flowEnv::FlowEnv  deps::[FlowVertex]
 {
   -- What the applied production gives a subterm in deps is in deps already (see
   -- stepSuppliedInhDeps), so only the equations of graph's production for that subterm remain.
@@ -213,7 +213,7 @@ function valueFreeDeps
         | _ -> [v]
         end,
       deps);
-  return valueFreeDepsSeen(graph, realEnv, own, vertexSet([]));
+  return valueFreeDepsSeen(graph, flowEnv, own, vertexSet([]));
 }
 
 -- valueFreeDeps for todo, leaving out the vertices in seen.  A tree, or a translation attribute of
@@ -221,17 +221,17 @@ function valueFreeDeps
 -- translation attribute through the inherited vertices that it reaches on the tree that the
 -- attribute is on.
 function valueFreeDepsSeen
-[FlowVertex] ::= graph::ProductionGraph  realEnv::Env  todo::[FlowVertex]  seen::set:Set<FlowVertex>
+[FlowVertex] ::= graph::ProductionGraph  flowEnv::FlowEnv  todo::[FlowVertex]  seen::set:Set<FlowVertex>
 {
   local v :: FlowVertex = head(todo);
   -- valueFreeDeps for more and the rest of todo, with v seen
   local walkOn :: ([FlowVertex] ::= [FlowVertex]) =
-    \ more::[FlowVertex] -> valueFreeDepsSeen(graph, realEnv, more ++ tail(todo), set:add([v], seen));
+    \ more::[FlowVertex] -> valueFreeDepsSeen(graph, flowEnv, more ++ tail(todo), set:add([v], seen));
   return
     if null(todo) then []
-    else if set:contains(v, seen) then valueFreeDepsSeen(graph, realEnv, tail(todo), seen)
-    else if isTreeVertex(v, realEnv) then walkOn(set:toList(g:edgesFrom(v, graph.unstitchedGraph)))
-    else if isTransValueVertex(v, realEnv)
+    else if set:contains(v, seen) then valueFreeDepsSeen(graph, flowEnv, tail(todo), seen)
+    else if isTreeVertex(v, flowEnv) then walkOn(set:toList(g:edgesFrom(v, graph.unstitchedGraph)))
+    else if isTransValueVertex(v, flowEnv)
     then filter(isPlainInhOf(v, _), set:toList(graph.edgeMap(v))) ++ walkOn([])
     else v :: walkOn([]);
 }
@@ -255,18 +255,19 @@ function ownTreeEqDeps
 -- Is v the vertex of a tree, for the equation giving the tree or the outer dependencies of that
 -- equation?  So are the forward's equation vertex (see forwardEqVertex) and a translation attribute
 -- of the LHS, which v's production gives.
-fun isTreeVertex Boolean ::= v::FlowVertex  realEnv::Env =
+fun isTreeVertex Boolean ::= v::FlowVertex  flowEnv::FlowEnv =
   isConstructionVertex(v) ||
   case v of
-  | lhsSynVertex(attr) -> indexOf(".", attr) == -1 && isTranslationAttr(attr, realEnv)
+  | lhsSynVertex(attr) -> indexOf(".", attr) == -1 && isTranslationAttrIn(attr, flowEnv)
   | _ -> false
   end;
 
 -- Is v the value of a translation attribute, a synthesized vertex for a translation attribute (see
--- transAttrVertexType)?  Only the translation attributes in realEnv are recognized.
-fun isTransValueVertex Boolean ::= v::FlowVertex  realEnv::Env =
+-- transAttrVertexType)?  The attribute need not be in scope here, as in an applied production's tile
+-- flow graph (see isTranslationAttrIn).
+fun isTransValueVertex Boolean ::= v::FlowVertex  flowEnv::FlowEnv =
   case synVertexAttr(v) of
-  | just(attr) -> isTranslationAttr(substring(lastIndexOf(".", attr) + 1, length(attr), attr), realEnv)
+  | just(attr) -> isTranslationAttrIn(substring(lastIndexOf(".", attr) + 1, length(attr), attr), flowEnv)
   | nothing() -> false
   end;
 

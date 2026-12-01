@@ -118,3 +118,33 @@ top::OB ::= c::OB
   forwards to osParentMid(@c);
 }
 }
+
+-- A nonterminal of this grammar, whose productions share its translation attribute hvCore.
+nonterminal HVExpr;
+attribute hvEnv occurs on HVExpr;
+translation attribute hvCore::HVCore occurs on HVExpr;
+flowtype hvCore {hvEnv, hvCore.hvEnv} on HVExpr;
+
+-- What hvPick supplies to c depends on the value of d.hvU, here e2.hvCore.hvU, whose translation
+-- attribute this grammar does not import.  That value still counts only through hvEnv on d, as
+-- for a translation attribute in scope here (see valueFreeDeps).
+noWarnCode "a cycle may exist" {
+production hvScopeSite
+top::HVExpr ::= e::HVExpr  e2::HVExpr
+{
+  e.hvEnv = top.hvEnv;
+  e2.hvEnv = top.hvEnv;
+  top.hvCore = hvPick(@e.hvCore, @e2.hvCore);
+}
+}
+-- What hvPickV supplies to c needs hvEnv on d.hvU, which hvPickV supplies from c.hvVal, and so from
+-- hvEnv on e.hvCore: a real cycle.
+warnCode "Potentially missing inherited override equation for flow:hvEnv on e.flow:outScope:hvCore; a cycle may exist via its sharing decoration site top.flow:outScope:hvCore[flow:outScope:mid:hvPickV:c]" {
+production hvScopeSiteV
+top::HVExpr ::= e::HVExpr  e2::HVExpr
+{
+  e.hvEnv = top.hvEnv;
+  e2.hvEnv = top.hvEnv;
+  top.hvCore = hvPickV(@e.hvCore, @e2.hvCore);
+}
+}
