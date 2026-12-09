@@ -135,6 +135,15 @@ public class AppendCell extends ConsCell {
 	}
 
 	@Override
+	protected Object lazyHead() {
+		if(literalConsCell)
+			return super.lazyHead();
+
+		// Not yet a ConsCell: head is still the list on the left.
+		return new Thunk<Object>(() -> head());
+	}
+
+	@Override
 	public boolean nil() {
 		return false; // By invariants, LHS is a literal ConsCell
 	}

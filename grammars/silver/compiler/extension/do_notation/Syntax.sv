@@ -122,7 +122,7 @@ top::DoBody ::= b::DoBinding rest::DoBody
   top.transform =
     if top.isApplicative
     then
-      foldl(
+      foldlStrict(
         \ trans::Expr e::Expr -> mkStrFunctionInvocation("silver:core:ap", [trans, e]),
         mkStrFunctionInvocation("silver:core:map", [
           foldr(

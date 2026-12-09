@@ -1,0 +1,1 @@
+run: java -jar test.jar removeAllBy-order 2>&1 | grep 'went through ys'

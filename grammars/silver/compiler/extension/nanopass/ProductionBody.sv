@@ -4,7 +4,7 @@ grammar silver:compiler:extension:nanopass;
 attribute includeTrans occurs on ProductionBody;
 aspect includeTrans on top::ProductionBody of
 | productionBody(_, stmts, _) -> \ tr::Decorated TransformStmts ->
-  productionBody('{', foldl(productionStmtsSnoc, productionStmtsNil(), stmts.includeTransStmts(tr)), '}')
+  productionBody('{', foldlStrict(productionStmtsSnoc, productionStmtsNil(), stmts.includeTransStmts(tr)), '}')
 end;
 
 monoid attribute includeTransStmts :: ([ProductionStmt] ::= Decorated TransformStmts)

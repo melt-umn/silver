@@ -1,0 +1,1 @@
+run: java -Xss1M -jar test.jar overflow 2>&1 | grep 'Error while evaluating function silver:core:filter'

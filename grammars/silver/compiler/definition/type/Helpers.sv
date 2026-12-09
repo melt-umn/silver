@@ -1,6 +1,6 @@
 grammar silver:compiler:definition:type;
 
-global appTypes::(Type ::= Type [Type]) = foldl(appType, _, _);
+global appTypes::(Type ::= Type [Type]) = foldlStrict(appType, _, _);
 
 -- HUGE LIE: This is not a set. Well, maybe. We *might* depend on this being ordered.
 fun setUnionTyVars [TyVar] ::= a::[TyVar] b::[TyVar] = a ++ removeAll(a, b);

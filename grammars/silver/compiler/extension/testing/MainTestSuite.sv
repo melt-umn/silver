@@ -41,7 +41,7 @@ top::AGDcl ::= 'makeTestSuite' nme::IdLower_t ';'
     productionDcl('abstract', 'production', nameIdLower(nme), 
       productionImplementsNone(), sig,
       productionBody('{',
-        foldl(productionStmtsSnoc(_, _), productionStmtsNil(), bod), '}'));
+        foldlStrict(productionStmtsSnoc(_, _), productionStmtsNil(), bod), '}'));
 
   {-
     abstract production core_tests

@@ -262,7 +262,7 @@ top::NamedAST ::= n::String v::AST
     -- (it's easier to just handle duplicates than to disallow them.)
     map(
       namedAST(n, _),
-      foldl(
+      foldlStrict(
         \ ma::Maybe<AST> s::Strategy ->
           bind(ma, \ a::AST -> decorate s with { term = a; }.result),
         just(^v),

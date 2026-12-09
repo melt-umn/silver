@@ -1,0 +1,1 @@
+run: java -jar test.jar uniqBy 2>&1 | grep 'Error while evaluating function silver:core:uniqBy'

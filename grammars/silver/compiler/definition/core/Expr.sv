@@ -414,10 +414,10 @@ top::Expr ::= @e::Expr @es::AppExprs @anns::AnnoAppExprs
 
   -- TODO: args are being (unavoidably?) re-decorated here.
   production extraArgs :: AppExprs =
-    foldl(snocAppExprs(_, ',', _), emptyAppExprs(),
+    foldlStrict(snocAppExprs(_, ',', _), emptyAppExprs(),
       map(presentAppExpr, drop(es.appExprSize - length(t.inputTypes), es.rawExprs)));
   production dispatchArgs :: AppExprs =
-    foldl(snocAppExprs(_, ',', _), emptyAppExprs(),
+    foldlStrict(snocAppExprs(_, ',', _), emptyAppExprs(),
       map(presentAppExpr, take(es.appExprSize - length(t.inputTypes), es.rawExprs)));
 
   forwards to application(
@@ -1316,10 +1316,10 @@ fun mkStrFunctionInvocation Expr ::= e::String  es::[Expr] =
 fun mkFunctionInvocation Expr ::= e::Expr  es::[Expr] = mkFullFunctionInvocation(e, es, []);
 fun mkFullFunctionInvocation Expr ::= e::Expr  es::[Expr]  ans::[Pair<String Expr>] =
   application(e, '(',
-    foldl(snocAppExprs(_, ',', _), emptyAppExprs(),
+    foldlStrict(snocAppExprs(_, ',', _), emptyAppExprs(),
       map(presentAppExpr, es)),
     ',',
-    foldl(snocAnnoAppExprs(_, ',', _), emptyAnnoAppExprs(),
+    foldlStrict(snocAnnoAppExprs(_, ',', _), emptyAnnoAppExprs(),
       map(mkAnnoExpr, ans)),
     ')');
 -- Internal helper function
