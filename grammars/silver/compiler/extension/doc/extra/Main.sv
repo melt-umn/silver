@@ -40,6 +40,7 @@ import silver:compiler:translation:java:type;
 
 import silver:regex;
 
+import silver:util:array;
 import silver:util:cmdargs;
 import silver:util:deque as dq;
 import silver:util:treemap;

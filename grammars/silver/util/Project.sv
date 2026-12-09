@@ -1,6 +1,7 @@
 grammar silver:util;
 
 -- Just import all the subgrammars here, so we have an easy way to build all of them.
+imports silver:util:array;
 imports silver:util:cmdargs;
 imports silver:util:deque;
 imports silver:util:graph;

@@ -2,6 +2,7 @@ grammar stdlib ;
 
 imports silver:testing ;
 
+import stdlib:array;
 import stdlib:cmdargs;
 import stdlib:deque;
 import stdlib:pplib;
