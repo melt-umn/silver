@@ -5,6 +5,7 @@ imports silver:util:cmdargs;
 imports silver:util:deque;
 imports silver:util:graph;
 imports silver:util:idcache;
+imports silver:util:numeric;
 imports silver:util:random;
 imports silver:util:subprocess;
 imports silver:util:treemap;

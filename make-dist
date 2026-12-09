@@ -46,6 +46,7 @@ tar -zcvf $SV.tar.gz \
  $SV/grammars/silver/util/graph/ \
  $SV/grammars/silver/util/subprocess/ \
  $SV/grammars/silver/util/random/ \
+ $SV/grammars/silver/util/numeric/ \
  $SV/grammars/silver/langutil/ \
  $SV/grammars/silver/reflect/ \
  $SV/COPYING.LESSER \
