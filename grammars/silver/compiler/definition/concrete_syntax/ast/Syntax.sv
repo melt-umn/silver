@@ -381,11 +381,13 @@ top::SyntaxDcl ::= n::String modifiers::SyntaxLexerClassModifiers
   production terms :: [String] = searchEnvTree(n, top.classTerminals);
   top.memberTerminals := flatMap(searchEnvTree(_, top.cstEnv), terms);
 
+  local termNums::[String] =
+    map(\ term::String -> s"Terminals.${makeCopperName(term)}.num()", terms);
+  -- One call with an array, as for a list literal: javac needs stack for every
+  -- level of constructor calls nested once per terminal.
   local termsInit::String =
-    foldr(
-      \ term::String rest::String -> s"new common.ConsCell(Terminals.${makeCopperName(term)}.num(), ${rest})",
-      "common.ConsCell.nil",
-      terms);
+    if null(termNums) then "common.ConsCell.nil"
+    else s"common.ConsCell.cons(new Object[]{${implode(", ", termNums)}}, common.ConsCell.nil)";
   top.lexerClassRefDcls :=
     s"    protected common.ConsCell ${makeCopperName(n)} = ${termsInit};\n";
 
