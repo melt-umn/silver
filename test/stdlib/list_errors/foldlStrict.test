@@ -1,0 +1,1 @@
+run: java -jar test.jar foldlStrict 2>&1 | grep 'no element above 1'

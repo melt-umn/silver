@@ -25,6 +25,19 @@ equalityTest ( foldr1(sub,[10,4,2]), 8,
                Integer, core_tests ) ;
 equalityTest ( foldl1(sub,[10,4,2]), 4, 
                Integer, core_tests ) ;
+equalityTest ( foldlStrict(sub, 1, [3]), -2,
+               Integer, core_tests ) ;
+equalityTest ( foldlStrict(sub, 10, [2,4]), 4,
+               Integer, core_tests ) ;
+equalityTest ( foldlStrict(append, "1 ", ["10 ","2 ","4"]), "1 10 2 4",
+               String, core_tests ) ;
+equalityTest ( foldlStrict(sub, 7, []), 7,
+               Integer, core_tests ) ;
+equalityTest ( foldlStrict(\ l::[Integer] i::Integer -> i :: l, [], [1,2,3]), [3,2,1],
+               [Integer], core_tests ) ;
+-- partly applied
+equalityTest ( map(foldlStrict(sub, 10, _), [[2,4], []]), [4,10],
+               [Integer], core_tests ) ;
 
 fun even Boolean ::= i::Integer = case i of 0 -> true | 1 -> false | _ -> even(i-2) end;
 
@@ -52,7 +65,14 @@ equalityTest ( partition(even, [1,2,3,4,5,6,7,8]).fst,   [2,4,6,8],
                [Integer], core_tests ) ;
 
 
--- contains TODO
+-- contains
+equalityTest ( contains(3, [1,2,3,4]), true, Boolean, core_tests ) ;
+equalityTest ( contains(5, [1,2,3,4]), false, Boolean, core_tests ) ;
+equalityTest ( contains(5, []), false, Boolean, core_tests ) ;
+equalityTest ( containsBy(\ x::Integer y::Integer -> x == y + 1, 5, [1,2,3,4]), true,
+               Boolean, core_tests ) ;
+equalityTest ( containsBy(\ x::Integer y::Integer -> x == y + 1, 1, [1,2,3,4]), false,
+               Boolean, core_tests ) ;
 
 -- nub tests
 equalityTest ( nub ([1,2,3,4,3,2,1]), [1,2,3,4], 
@@ -62,6 +82,16 @@ equalityTest ( nub ([1,2,3,4]), [1,2,3,4],
                [Integer], core_tests ) ;
 
 equalityTest ( nub ([ ]), [ ], 
+               [Integer], core_tests ) ;
+
+equalityTest ( nub ([1,1,1]), [1],
+               [Integer], core_tests ) ;
+
+-- the first of each group of equal elements is kept,
+-- and the equality function gets the kept element first
+equalityTest ( nubBy (\ x::Integer y::Integer -> x / 10 == y / 10, [11,25,12,31,29,13]), [11,25,31],
+               [Integer], core_tests ) ;
+equalityTest ( nubBy (\ x::Integer y::Integer -> x < y, [3,5,2,4,1,6]), [3,2,1],
                [Integer], core_tests ) ;
 
 -- uniq tests
@@ -74,6 +104,16 @@ equalityTest ( uniq ([1,2,3,4]), [1,2,3,4],
 equalityTest ( uniq ([ ]), [ ], 
                [Integer], core_tests ) ;
 
+equalityTest ( uniq ([1,1,1]), [1],
+               [Integer], core_tests ) ;
+
+-- the last of each run of equal elements is kept,
+-- and the equality function gets the earlier element first
+equalityTest ( uniqBy (\ x::Integer y::Integer -> x / 10 == y / 10, [11,12,25,31,39,13]), [12,25,39,13],
+               [Integer], core_tests ) ;
+equalityTest ( uniqBy (\ x::Integer y::Integer -> x < y, [1,2,3,2,1,4]), [3,2,4],
+               [Integer], core_tests ) ;
+
 -- remove tests
 equalityTest ( remove (2, [1,2,3,4,3,2,1]), [1,3,4,3,1],
                [Integer], core_tests ) ;
@@ -82,6 +122,13 @@ equalityTest ( remove (9, [1,2,3,4,3,2,1]), [1,2,3,4,3,2,1],
                [Integer], core_tests ) ;
 
 equalityTest ( remove (9, [ ]), [ ],
+               [Integer], core_tests ) ;
+
+equalityTest ( remove (2, [2,2,2]), [ ],
+               [Integer], core_tests ) ;
+
+-- the equality function gets the element to remove first
+equalityTest ( removeBy (\ x::Integer y::Integer -> x < y, 2, [1,2,3,4,3,2,1]), [1,2,2,1],
                [Integer], core_tests ) ;
 
 -- removeAll tests
@@ -95,9 +142,14 @@ equalityTest ( removeAll ([1,3,5], [1,1,3,4,5,3]), [4],
                [Integer], core_tests ) ;
 equalityTest ( removeAll ([1,3,5], [5,3,1,3,5]), [],
                [Integer], core_tests ) ;
+equalityTest ( removeAll ([1,3,5], []), [],
+               [Integer], core_tests ) ;
+equalityTest ( removeAllBy (\ x::Integer y::Integer -> x < y, [4,2], [1,2,3,4,5]), [1,2],
+               [Integer], core_tests ) ;
 
 -- last
 equalityTest ( last([5,3,1,3,5]), 5, Integer, core_tests ) ;
+equalityTest ( last([7]), 7, Integer, core_tests ) ;
 
 -- concat
 equalityTest ( concat([[1, 2], [3, 4]]), [1,2,3,4], [Integer], core_tests ) ;
@@ -112,6 +164,8 @@ equalityTest ( flatMap(dupItem, [1, 2]), [1,1,2,2], [Integer], core_tests ) ;
 equalityTest ( drop(0, [5,3,1,4,7]), [5,3,1,4,7], [Integer], core_tests ) ;
 equalityTest ( drop(2, [5,3,1,4,7]), [1,4,7], [Integer], core_tests ) ;
 equalityTest ( drop(44, [5,3,1,4,7]), [], [Integer], core_tests ) ;
+equalityTest ( drop(-1, [5,3,1,4,7]), [5,3,1,4,7], [Integer], core_tests ) ;
+equalityTest ( drop(2, []), [], [Integer], core_tests ) ;
 
 -- take
 equalityTest ( take(0, [5,3,1,4,7]), [], [Integer], core_tests ) ;
@@ -152,10 +206,19 @@ equalityTest ( takeUntil (equals1, []), [],
 equalityTest ( positionOf ( 1, []), -1, Integer, core_tests) ;
 equalityTest ( positionOf ( 1, [1,2]), 0, Integer, core_tests) ;
 equalityTest ( positionOf ( 3, [0,1,2,3]), 3, Integer, core_tests) ;
+equalityTest ( positionOf ( 4, [0,1,2,3]), -1, Integer, core_tests) ;
+equalityTest ( positionOf ( 1, [0,1,2,1]), 1, Integer, core_tests) ;
+equalityTest ( positionOfHelper ( eq, 2, [0,1,2,3], 10), 12, Integer, core_tests) ;
+-- the equality function gets the element to find first
+equalityTest ( positionOfBy (\ x::Integer y::Integer -> x < y, 2, [1,2,3,4]), 2, Integer, core_tests ) ;
 
 -- repeat TODO
 -- zipWith TODO
--- reverse TODO
+
+-- reverse
+equalityTest ( reverse([1,2,3]), [3,2,1], [Integer], core_tests ) ;
+equalityTest ( reverse([]), [], [Integer], core_tests ) ;
+equalityTest ( reverseHelp([1,2,3], [4,5]), [3,2,1,4,5], [Integer], core_tests ) ;
 
 -- sort
 global emptyIntList::[Integer] = [];
@@ -211,6 +274,14 @@ equalityTest ( intersect ([1,2,3], [4,5,6]), [],
 equalityTest ( intersect ([1,2,3], [4,2,6]), [2],
                [Integer], core_tests ) ;
 equalityTest ( intersect ([1,2,3], [4,2,3,6]), [2,3],
+               [Integer], core_tests ) ;
+equalityTest ( intersect ([1,2,1,3,2], [2,1]), [1,2,1,2],
+               [Integer], core_tests ) ;
+
+-- the equality function gets the element of the left list first
+equalityTest ( unionBy (\ x::Integer y::Integer -> x < y, [1,5,3], [2,4]), [5,2,4],
+               [Integer], core_tests ) ;
+equalityTest ( intersectBy (\ x::Integer y::Integer -> x < y, [1,5,3], [2,4]), [1,3],
                [Integer], core_tests ) ;
 
 equalityTest ( unions ([ [1,2], [2,3], [1,4,5,6] ] ), [1,2,3,4,5,6] ,

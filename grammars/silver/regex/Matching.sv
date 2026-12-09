@@ -32,7 +32,7 @@ Regex ::= r::Regex c::Integer
   return r.simplDeriv;
 }
 
-fun matches Boolean ::= r::Regex s::String = foldl(matchStep, r, stringToChars(s)).nullable;
+fun matches Boolean ::= r::Regex s::String = foldlStrict(matchStep, r, stringToChars(s)).nullable;
 
 propagate simpl, simplDeriv on Regex;
 

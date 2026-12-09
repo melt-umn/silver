@@ -33,7 +33,7 @@ instance Monoid Document {
  -}
 fun ppConcat Document ::= ds::[Document] =
   if null(ds) then notext()
-  else foldl(cat, head(ds), tail(ds));
+  else foldlStrict(cat, head(ds), tail(ds));
 
 @{--
  - Intersperse a separator fragment between a list of fragments.

@@ -21,19 +21,19 @@ top::Expr ::= 'case' es::Exprs 'of' vbar::Opt_Vbar_t ml::MRuleList 'end'
                         top.grammarName, top.compiledGrammars, top.config, top.flowEnv,
                         top.expectedMonad, false);
   local monadInClauses::Boolean =
-    foldl((\b::Boolean a::AbstractMatchRule ->
-            b ||
-            let ty::Type = decorate a with {mDownSubst=ml.mUpSubst; temp_env=top.env; temp_frame=top.frame;
-                                   temp_grammarName=top.grammarName; temp_compiledGrammars=top.compiledGrammars;
-                                   temp_config=top.config; temp_flowEnv=top.flowEnv;
-                                   temp_finalSubst=ml.mUpSubst; temp_downSubst=ml.mUpSubst;
-                                   expectedMonad=top.expectedMonad;}.mtyperep
-            in
-              isMonad(ty, top.env) &&
-              monadsMatch(ty, top.expectedMonad, ml.mUpSubst).fst && fst(monadsMatch(ty, top.expectedMonad, ml.mUpSubst))
-            end),
-          false,
-          ml.matchRuleList);
+    foldlStrict((\b::Boolean a::AbstractMatchRule ->
+                  b ||
+                  let ty::Type = decorate a with {mDownSubst=ml.mUpSubst; temp_env=top.env; temp_frame=top.frame;
+                                         temp_grammarName=top.grammarName; temp_compiledGrammars=top.compiledGrammars;
+                                         temp_config=top.config; temp_flowEnv=top.flowEnv;
+                                         temp_finalSubst=ml.mUpSubst; temp_downSubst=ml.mUpSubst;
+                                         expectedMonad=top.expectedMonad;}.mtyperep
+                  in
+                    isMonad(ty, top.env) &&
+                    monadsMatch(ty, top.expectedMonad, ml.mUpSubst).fst && fst(monadsMatch(ty, top.expectedMonad, ml.mUpSubst))
+                  end),
+                false,
+                ml.matchRuleList);
 
   local loc::Location = fromMaybe(
     txtLoc("<unknown location>"),
@@ -444,11 +444,11 @@ top::Expr ::= 'case_any' es::Exprs 'of' vbar::Opt_Vbar_t ml::MRuleList 'end'
             appliedCaseExprs);
   --Mplus the rewritten-and-applied case expressions together
   nondecorated local mplused::Expr =
-    foldl(\rest::Expr current::Expr -> 
-           Silver_Expr{
-             $Expr{mplus}($Expr{rest}, $Expr{current})
-           },
-          head(typecheckedCaseExprs), tail(typecheckedCaseExprs));
+    foldlStrict(\rest::Expr current::Expr ->
+                 Silver_Expr{
+                   $Expr{mplus}($Expr{rest}, $Expr{current})
+                 },
+                head(typecheckedCaseExprs), tail(typecheckedCaseExprs));
   --Use bind and lambdas to change the names of everything being matched on to only evaluate it once
   nondecorated local applied::Expr =
     mcaseBindsApps(es.rawExprs, newNames, mplused,
@@ -576,9 +576,9 @@ top::MRuleList ::= h::MatchRule vbar::Vbar_kwd t::MRuleList
   --need to unify here with t.patternTypeList so, when we reach the case, if there is a
   --   monad pattern farther down where the first one is a wildcard/variable, we'll find
   --   it and not incorrectly identify something as being used non-monadically
-  top.mUpSubst = foldl(\s::Substitution p::Pair<Type Type> ->
-                       decorate check(p.fst, p.snd) with {downSubst=s;}.upSubst,
-                      t.mUpSubst, zip(h.patternTypeList, t.patternTypeList));
+  top.mUpSubst = foldlStrict(\s::Substitution p::Pair<Type Type> ->
+                             decorate check(p.fst, p.snd) with {downSubst=s;}.upSubst,
+                            t.mUpSubst, zip(h.patternTypeList, t.patternTypeList));
 }
 
 aspect production matchRule_c

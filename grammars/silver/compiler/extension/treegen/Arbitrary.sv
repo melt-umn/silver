@@ -305,7 +305,7 @@ Expr ::= env::Env  specEnv::Env  nt::String index::Integer  lst::[ValueDclInfo]
   nondecorated local genProd::Expr =
     if null(argGenExprs)
     then Silver_Expr { silver:core:pure($Expr{genRes}) }
-    else foldl(
+    else foldlStrict(
       \ e1::Expr e2::Expr -> Silver_Expr { silver:core:ap($Expr{e1}, $Expr{e2}) },
       Silver_Expr { silver:core:map($Expr{lambdaChain}, $Expr{head(argGenExprs)}) },
       tail(argGenExprs));

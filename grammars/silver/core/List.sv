@@ -119,6 +119,10 @@ fun foldr b ::= f::(b ::= a b)  i::b  l::[a] =
 @{--
  - Applies an operator left-associatively over a list.
  -
+ - Every application of 'f' is suspended, and evaluated only when the result
+ - demands it.  A long list therefore needs stack for every element: see
+ - @link[foldlStrict], which evaluates each application before it reads on.
+ -
  - @param f  The operator to apply
  - @param i  The value to "start with"
  - @param l  The list to fold
@@ -127,6 +131,41 @@ fun foldr b ::= f::(b ::= a b)  i::b  l::[a] =
 fun foldl b ::= f::(b ::= b a)  i::b  l::[a] =
   if null(l) then i
   else foldl(f, f(i, head(l)), tail(l));
+
+@{--
+ - Applies an operator left-associatively over a list, evaluating each
+ - application of 'f' before it reads the next element.  The fold itself then
+ - does not need stack for every element, as @link[foldl] does.
+ -
+ - Besides the cells of the list, only the applications are evaluated.  'i'
+ - and the elements are passed to 'f' unevaluated.  What 'f' leaves
+ - unevaluated inside its result, such as the components of a tuple or the
+ - children of a tree, stays unevaluated, and demanding it afterwards can
+ - still need stack for every element.
+ -
+ - Prefer it to foldl when 'f' always evaluates its accumulator, as arithmetic
+ - and comparisons do, or only builds a tuple or a tree around it: the result
+ - is the same.  Keep foldl when 'f' can discard its accumulator, or keep it
+ - unevaluated inside its result, and an application that the result then
+ - does not need may raise an error, not terminate, or be costly.  This
+ - function computes every application.
+ -
+ - @param f  The operator to apply
+ - @param i  The value to "start with"
+ - @param l  The list to fold
+ - @return  The result of the function applied left-associatively to the list.
+ -}
+function foldlStrict
+b ::= f::(b ::= b a)  i::b  l::[a]
+{
+  -- Not run.  It states the result and not the order: the foreign
+  -- implementation evaluates f(i, head(l)) before it reads tail(l), where
+  -- this would suspend it.
+  return if null(l) then i
+         else foldlStrict(f, f(i, head(l)), tail(l));
+} foreign {
+  "java" : return "%l%.foldlStrict(originCtx, %?f?%, %?i?%)";
+}
 
 @{--
  - Right-fold, assuming there is always one element, and leaving that element
@@ -168,12 +207,17 @@ fun foldl1 a ::= f::(a ::= a a)  l::[a] =
  - @return  Only those elements of 'lst' that 'f' returns true for, in the
  -   same order as they appeared in 'lst'
  -}
-fun filter [a] ::= f::(Boolean ::= a) lst::[a] =
-  if null(lst)
-  then []
-  else if f(head(lst))
-       then head(lst) :: filter(f, tail(lst))
-       else filter(f, tail(lst));
+function filter
+[a] ::= f::(Boolean ::= a) lst::[a]
+{
+  return if null(lst)
+         then []
+         else if f(head(lst))
+              then head(lst) :: filter(f, tail(lst))
+              else filter(f, tail(lst));
+} foreign {
+  "java" : return "%lst%.filter(originCtx, %?f?%)";
+}
 
 @{--
  - Monadic (actually Applicative) version of filter
@@ -223,8 +267,13 @@ Pair<[a] [a]> ::= f::(Boolean ::= a) lst::[a]
  - @return  True if the equality function returns true for some element of the list,
  -   false otherwise.
  -}
-fun containsBy Boolean ::= eq::(Boolean ::= a a)  elem::a  lst::[a] =
-  (!null(lst)) && (eq(elem, head(lst)) || containsBy(eq, elem, tail(lst)));
+function containsBy
+Boolean ::= eq::(Boolean ::= a a)  elem::a  lst::[a]
+{
+  return (!null(lst)) && (eq(elem, head(lst)) || containsBy(eq, elem, tail(lst)));
+} foreign {
+  "java" : return "%lst%.containsBy(originCtx, %?eq?%, %?elem?%)";
+}
 
 @{--
  - Determine if an element appears in a list.
@@ -242,9 +291,14 @@ fun contains Eq a => Boolean ::= elem::a  lst::[a] = containsBy(eq, elem, lst);
  - @param xs  The list to remove duplicates from
  - @return  A list containing no duplicates, according to the equality function.
  -}
-fun nubBy [a] ::= eq::(Boolean ::= a a)  xs::[a] =
-  if null(xs) then []
-  else head(xs) :: nubBy(eq, removeBy(eq, head(xs), tail(xs)));
+function nubBy
+[a] ::= eq::(Boolean ::= a a)  xs::[a]
+{
+  return if null(xs) then []
+         else head(xs) :: nubBy(eq, removeBy(eq, head(xs), tail(xs)));
+} foreign {
+  "java" : return "%xs%.nubBy(originCtx, %?eq?%)";
+}
 
 @{--
  - Removes all duplicates from a list. O(n^2).
@@ -264,17 +318,23 @@ fun nub Eq a => [a] ::= xs::[a] = nubBy(eq, xs);
  - @param xs  The list to remove duplicates from
  - @return  A list containing no duplicates, according to the equality function.
  -}
-fun uniqBy [a] ::= eq::(Boolean ::= a a)  xs::[a] =
-  case xs of
-  | [] -> []
-  | hd :: tl ->
-      if null(tl) then
-        xs
-      else if eq(hd, head(tl)) then
-        uniqBy(eq, tl)
-      else
-        hd :: uniqBy(eq, tl)
-  end;
+function uniqBy
+[a] ::= eq::(Boolean ::= a a)  xs::[a]
+{
+  return
+    case xs of
+    | [] -> []
+    | hd :: tl ->
+        if null(tl) then
+          xs
+        else if eq(hd, head(tl)) then
+          uniqBy(eq, tl)
+        else
+          hd :: uniqBy(eq, tl)
+    end;
+} foreign {
+  "java" : return "%xs%.uniqBy(originCtx, %?eq?%)";
+}
 
 @{--
  - Removes all consecutive duplicates from a list. O(n).
@@ -295,9 +355,14 @@ fun uniq Eq a => [a] ::= xs::[a] = uniqBy(eq, xs);
  - @param xs  The list to remove the element from
  - @return  A list with no remaining instances of 'x' according to 'eq'
  -}
-fun removeBy [a] ::= eq::(Boolean ::= a a)  x::a  xs::[a] =
-  if null(xs) then []
-  else (if eq(x,head(xs)) then [] else [head(xs)]) ++ removeBy(eq, x, tail(xs));
+function removeBy
+[a] ::= eq::(Boolean ::= a a)  x::a  xs::[a]
+{
+  return if null(xs) then []
+         else (if eq(x,head(xs)) then [] else [head(xs)]) ++ removeBy(eq, x, tail(xs));
+} foreign {
+  "java" : return "%xs%.removeBy(originCtx, %?eq?%, %?x?%)";
+}
 
 @{--
  - Removes all instances of an element from a list.
@@ -316,9 +381,14 @@ fun remove Eq a => [a] ::= x::a  xs::[a] = removeBy(eq, x, xs);
  - @param xs  The list to remove elements from
  - @return  A list with no remaining instances in 'ys' according to 'eq'
  -}
-fun removeAllBy [a] ::= eq::(Boolean ::= a a)  ys::[a]  xs::[a] =
-  if null(ys) then xs
-  else removeAllBy(eq, tail(ys), removeBy(eq, head(ys), xs));
+function removeAllBy
+[a] ::= eq::(Boolean ::= a a)  ys::[a]  xs::[a]
+{
+  return if null(ys) then xs
+         else removeAllBy(eq, tail(ys), removeBy(eq, head(ys), xs));
+} foreign {
+  "java" : return "%ys%.removeAllFrom(originCtx, %?eq?%, %?xs?%)";
+}
 
 @{--
  - Removes all instances of several elements from a list: xs - ys
@@ -346,19 +416,34 @@ fun init [a] ::= lst::[a] =
  - @param lst  The list to examine
  - @return  The last element of 'lst'. If 'lst' is empty, crash.
  -}
-fun last a ::= lst::[a] =
-  if null(tail(lst)) then head(lst)
-  else last(tail(lst));
+function last
+a ::= lst::[a]
+{
+  return if null(tail(lst)) then head(lst)
+         else last(tail(lst));
+} foreign {
+  "java" : return "%lst%.last()";
+}
 
-fun drop [a] ::= number::Integer lst::[a] =
-  if null(lst) || number <= 0 then lst
-  else drop(number-1, tail(lst));
+function drop
+[a] ::= number::Integer lst::[a]
+{
+  return if null(lst) || number <= 0 then lst
+         else drop(number-1, tail(lst));
+} foreign {
+  "java" : return "%lst%.drop(%?number?%)";
+}
 fun take [a] ::= number::Integer lst::[a] =
   if null(lst) || number <= 0 then []
   else head(lst) :: take(number-1, tail(lst));
-fun dropWhile [a] ::= f::(Boolean::=a) lst::[a] =
-  if null(lst) || !f(head(lst)) then lst
-  else dropWhile(f, tail(lst));
+function dropWhile
+[a] ::= f::(Boolean::=a) lst::[a]
+{
+  return if null(lst) || !f(head(lst)) then lst
+         else dropWhile(f, tail(lst));
+} foreign {
+  "java" : return "%lst%.dropWhile(originCtx, %?f?%)";
+}
 fun takeWhile [a] ::= f::(Boolean::=a) lst::[a] =
   if null(lst) || !f(head(lst)) then []
   else head(lst) :: takeWhile(f, tail(lst));
@@ -369,10 +454,15 @@ fun takeUntil [a] ::= f::(Boolean::=a) lst::[a] =
 
 fun positionOfBy Integer ::= eq::(Boolean ::= a a) x::a xs::[a] = positionOfHelper(eq,x,xs,0);
 
-fun positionOfHelper Integer ::= eq::(Boolean ::= a a) x::a xs::[a] currentPos::Integer =
-  if null(xs) then -1
-  else if eq(x, head(xs)) then currentPos
-  else positionOfHelper(eq, x, tail(xs), currentPos+1);
+function positionOfHelper
+Integer ::= eq::(Boolean ::= a a) x::a xs::[a] currentPos::Integer
+{
+  return if null(xs) then -1
+         else if eq(x, head(xs)) then currentPos
+         else positionOfHelper(eq, x, tail(xs), currentPos+1);
+} foreign {
+  "java" : return "%xs%.positionOf(originCtx, %?eq?%, %?x?%, %?currentPos?%)";
+}
 
 fun positionOf Eq a => Integer ::= x::a xs::[a] = positionOfBy(eq, x, xs);
 
@@ -431,9 +521,14 @@ fun enumerateFrom [(Integer, a)] ::= i::Integer l::[a] =
   end;
 
 fun reverse [a] ::= lst::[a] = reverseHelp(lst, []);
-fun reverseHelp [a] ::= lst::[a] sofar::[a] =
-  if null(lst) then sofar
-  else reverseHelp(tail(lst), head(lst) :: sofar);
+function reverseHelp
+[a] ::= lst::[a] sofar::[a]
+{
+  return if null(lst) then sofar
+         else reverseHelp(tail(lst), head(lst) :: sofar);
+} foreign {
+  "java" : return "%lst%.reverseOnto(%?sofar?%)";
+}
 
 fun sortBy [a] ::= lte::(Boolean ::= a a) lst::[a] = sortByHelp(lte, lst, length(lst));
 
@@ -502,22 +597,12 @@ fun intersperse [a] ::= sep::a xs::[a] =
 
 -- Set operations
 fun unionBy [a] ::= eq::(Boolean ::= a a) l::[a] r::[a] =
-  if null(l) then r
-  else
-  (if containsBy(eq, head(l), r)
-   then []
-   else [head(l)])
-  ++ unionBy(eq, tail(l), r);
+  filter(\ x::a -> !containsBy(eq, x, r), l) ++ r;
 
 fun union Eq a => [a] ::= l::[a] r::[a] = unionBy(eq, l, r);
 
 fun intersectBy [a] ::= eq::(Boolean ::= a a) l::[a] r::[a] =
-  if null(l) then []
-  else
-  (if containsBy(eq, head(l), r)
-   then [head(l)]
-   else [])
-  ++ intersectBy(eq, tail(l), r);
+  filter(containsBy(eq, _, r), l);
 
 fun intersect Eq a => [a] ::= l::[a] r::[a] = intersectBy(eq, l, r);
 

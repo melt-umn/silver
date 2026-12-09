@@ -1,0 +1,1 @@
+run: java -jar test.jar foldlStrict-kept 2>&1 | grep 'folded over 0'

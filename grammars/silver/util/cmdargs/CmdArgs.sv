@@ -108,9 +108,9 @@ String ::= flagSpecs::[FlagSpec]
         sortByKey(\flagSpec::FlagSpec -> flagSpec.name,
                   flagSpecs));
   local longestUnpaddedFlagPart::Integer =
-    foldl(max, 0,
-          map(\flagPartItem::(String, FlagSpec) -> length(flagPartItem.1),
-              unpaddedFlagParts));
+    foldlStrict(max, 0,
+                map(\flagPartItem::(String, FlagSpec) -> length(flagPartItem.1),
+                    unpaddedFlagParts));
   local lines::[String] =
     map(\flagPartItem::(String, FlagSpec) ->
           -- Leading space
