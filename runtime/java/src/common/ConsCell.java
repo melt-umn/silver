@@ -36,6 +36,25 @@ public class ConsCell implements Typed {
 	}
 
 	/**
+	 * Creates the cons cells that put several elements in front of a list.
+	 *
+	 * <p>The translation uses this for a chain of {@code ::}, such as a list literal, and for the
+	 * terminals of a lexer class, in place of nested constructor calls, so that the depth of the
+	 * generated Java expression does not grow with the number of elements.
+	 *
+	 * @param hs The head elements, or thunks that evaluate to them, first to last. Must not be empty.
+	 * @param t The list that follows them, or a thunk that evaluates to it.
+	 * @return The cons cell of the first element.
+	 */
+	public static ConsCell cons(final Object[] hs, final Object t) {
+		ConsCell cons = new ConsCell(hs[hs.length - 1], t);
+		for(int i = hs.length - 2; i >= 0; i--) {
+			cons = new ConsCell(hs[i], cons);
+		}
+		return cons;
+	}
+
+	/**
 	 * Creates a cons list from a Java List.
 	 *
 	 * @param l The list.
