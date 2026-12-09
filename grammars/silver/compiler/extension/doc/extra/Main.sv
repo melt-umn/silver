@@ -44,6 +44,7 @@ import silver:util:cmdargs;
 import silver:util:deque as dq;
 import silver:util:treemap;
 import silver:util:graph;
+import silver:util:numeric;
 import silver:util:treemap;
 import silver:util:treeset;
 import silver:util:subprocess;
