@@ -335,10 +335,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           path: silver
-      - uses: ./silver/.github/actions/setup-silver
-        with:
-          silver: silver
-          generated: project/generated
 
       - id: ref
         env:
@@ -356,6 +352,11 @@ jobs:
           repository: melt-umn/${{ matrix.repo }}
           ref: ${{ steps.ref.outputs.ref }}
           path: project
+      # After checking out project, which would empty project/generated.
+      - uses: ./silver/.github/actions/setup-silver
+        with:
+          silver: silver
+          generated: project/generated
 
       - working-directory: project
         run: ${{ matrix.build }}
