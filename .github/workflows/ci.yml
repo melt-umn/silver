@@ -1,0 +1,408 @@
+# Silver's CI, in place of the Jenkinsfile.
+#
+# Jobs run on melt-umn's self-hosted runners, which are single-use and
+# sandboxed:
+#
+# - [self-hosted, melt] build and test. They provide bash, git, a JDK, ant,
+#   wget, mvn, npm/node, make, a C compiler and gh on PATH.
+# - [self-hosted, melt-deploy] is the only runner that can write the public
+#   artifact store, at $MELT_ARTIFACTS. It's served as:
+#     commit-artifacts/<sha>/ -> https://attribute-gramma.rs/commit-artifacts/
+#     custom-stable-dump/     -> https://attribute-gramma.rs/downloads/silver-dev/jars/
+#     custom-silver-doc/      -> read by melt-website's fetch-docs
+#
+# Pull requests from forks run on our hardware too, so they wait for a
+# maintainer's approval (the "Require approval for all external contributors"
+# setting).
+
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      override_jars:
+        description: >-
+          Where to get the jars to bootstrap from: "no" (fetch-jars, as usual),
+          "develop", a branch name, or the override-<sha> draft release that
+          ./upload-override-jars made.
+        default: "no"
+      fetch_copper_jars:
+        description: Use the latest Copper jars instead of the bootstrap ones.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Draft releases are only visible with push access, so only this job gets
+  # contents: write; it hands the jars to the build as an artifact.
+  override-jars:
+    if: startsWith(inputs.override_jars, 'override-')
+    runs-on: [self-hosted, melt]
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.override_jars }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir jars
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: override-jars
+          path: jars/
+          if-no-files-found: error
+
+  # The bootstrap. This is the one job new pushes never cancel: later commits
+  # may need the jars it publishes to commit-artifacts to bootstrap from.
+  build:
+    needs: override-jars
+    # Run even when override-jars was skipped. Pull requests from branches in
+    # this repo already build on push, so only forks' pull requests build here.
+    if: >-
+      !failure() && !cancelled() &&
+      (github.event_name != 'pull_request' ||
+       github.event.pull_request.head.repo.full_name != github.repository)
+    runs-on: [self-hosted, melt]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # fetch-jars walks history, and make-compiler versions the compiler
+          # with `git describe --tags`.
+          fetch-depth: 0
+
+      - name: Get jars to bootstrap from
+        env:
+          OVERRIDE: ${{ inputs.override_jars || 'no' }}
+        run: |
+          case "$OVERRIDE" in
+            no)
+              # For a pull request merged into develop, start from the merged
+              # branch's jars, in case it changed something the bootstrap needs.
+              if [ "$GITHUB_REF" = refs/heads/develop ] && git rev-parse -q --verify HEAD^2 >/dev/null; then
+                ./fetch-jars HEAD^2 || ./fetch-jars
+              else
+                ./fetch-jars
+              fi
+              ;;
+            override-*)
+              ;; # Downloaded below.
+            *)
+              # "develop", or a branch: the jars built from its latest commit.
+              git fetch origin "$OVERRIDE"
+              ./fetch-jars FETCH_HEAD
+              ;;
+          esac
+
+      - if: startsWith(inputs.override_jars, 'override-')
+        uses: actions/download-artifact@v8
+        with:
+          name: override-jars
+          path: jars
+
+      - if: inputs.fetch_copper_jars
+        run: ./fetch-jars --copper
+
+      - run: ./deep-rebuild
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: silver-jars
+          path: jars/*.jar
+          if-no-files-found: error
+
+  # These only need the jars, so they run in parallel instead of after one
+  # another on the build's node, as they did in Jenkins.
+  docs:
+    needs: build
+    runs-on: [self-hosted, melt]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: silver-jars
+          path: jars
+      - run: ./make-docs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: silver-docs
+          path: generated/doc/
+          if-no-files-found: error
+
+  vscode:
+    needs: build
+    runs-on: [self-hosted, melt]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: silver-jars
+          path: jars
+      - run: ./make-vscode-extension
+      - uses: actions/upload-artifact@v7
+        with:
+          name: silverlsp
+          path: |
+            support/vs-code/silverlsp/silverlsp-latest.vsix
+            jars/silver-langserver-launcher.jar
+          if-no-files-found: error
+
+  dist:
+    needs: build
+    runs-on: [self-hosted, melt]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: silver-jars
+          path: jars
+      - run: ./make-dist latest
+      - uses: actions/upload-artifact@v7
+        with:
+          name: silver-dist
+          path: silver-latest.tar.gz
+          if-no-files-found: error
+
+  mwda:
+    needs: build
+    runs-on: [self-hosted, melt]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: silver-jars
+          path: jars
+      - run: ./check-compile --clean --mwda
+
+  test-driver:
+    needs: build
+    runs-on: [self-hosted, melt]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-silver
+      - working-directory: test
+        run: silver --clean -I "$GITHUB_WORKSPACE/grammars" silver:testing:bin
+      - uses: actions/upload-artifact@v7
+        with:
+          name: silver-test-driver
+          path: test/silver.testing.bin.jar
+          if-no-files-found: error
+
+  # Tests and integration are where most of the compute goes, so a newer push
+  # to the same branch cancels them.
+  tests:
+    needs: test-driver
+    runs-on: [self-hosted, melt]
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-test-${{ matrix.test }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        test:
+          - silver_features
+          - copper_features
+          - patt
+          - flow
+          - stdlib
+          - performance
+          - csterrors
+          - silver_construction
+          - origintracking
+          - implicit_monads
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-silver
+        with:
+          generated: ${{ runner.temp }}/generated
+      - uses: actions/download-artifact@v8
+        with:
+          name: silver-test-driver
+          path: test
+      - working-directory: test
+        env:
+          TEST: ${{ matrix.test }}
+        run: |
+          ./set-generated-dir "$SILVER_GEN" "$TEST"
+          java -jar silver.testing.bin.jar "$TEST"
+
+  # Tutorials build from the release tarball, so they only see what make-dist
+  # ships.
+  tutorials:
+    needs: dist
+    runs-on: [self-hosted, melt]
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-tutorial-${{ matrix.tutorial }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        tutorial:
+          - simple/with_all
+          - simple/with_do_while
+          - simple/with_repeat_until
+          - simple/with_implication
+          - simple/host
+          - simple/arb_host
+          - simple/arb_with_all
+          - dc
+          - lambda
+          - turing
+          - hello
+          - stlc
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: silver-dist
+      - run: tar zxf silver-latest.tar.gz
+      - working-directory: silver-latest/tutorials/${{ matrix.tutorial }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/generated"
+          ./silver-compile --clean -G "$RUNNER_TEMP/generated"
+
+  # Build projects that depend on Silver against this build: the same-named
+  # branch of each if it has one, else its develop. (In Jenkins, these were
+  # separate jobs given SILVER_BASE, a path to this build's workspace.)
+  integration:
+    needs: [tests, tutorials, mwda]
+    runs-on: [self-hosted, melt]
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-integration-${{ matrix.repo }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # TODO: ableC's Jenkins job then built its 19 extensions; that
+          # belongs in a workflow of ableC's own.
+          - repo: ableC
+            build: ./build --mwda
+            test: ./mda-test && cd testing && ./build-test-artifact && ./runTests
+          - repo: Oberon0
+            build: ./build-all-artifacts
+            test: |
+              for d in examples/negative/name_errors/L{1,3,4} \
+                       examples/negative/{parse,type}_errors/L{1,2,3,4} \
+                       examples/positive/L{1,2,3,4}; do
+                (cd "$d" && ./run test)
+              done
+          - repo: meta-ocaml-lite
+            build: ./build --clean --mwda
+            test: ./run-tests
+          - repo: lambda-calculus
+            build: ./build
+            test: ./run-tests
+          - repo: rewriting-regex-matching
+            build: ./build
+            test: ./run-tests
+          - repo: rewriting-optimization-demo
+            build: ./build
+            test: ./run-tests
+          - repo: caml-light
+            build: ./silver-compile
+            test: ./run-tests
+          - repo: tree-sharing-demo
+            build: ./build
+            test: ./run-tests
+          - repo: foil
+            build: ./build --clean --mwda
+            test: ./run-tests
+          # TODO: Jenkins also built /internal/matlab, a private repo; that
+          # needs a token, so it isn't here yet.
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: silver
+      - uses: ./silver/.github/actions/setup-silver
+        with:
+          silver: silver
+          generated: project/generated
+
+      - id: ref
+        env:
+          REPO: https://github.com/melt-umn/${{ matrix.repo }}.git
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          if git ls-remote --exit-code --heads "$REPO" "$BRANCH" >/dev/null; then
+            echo "ref=$BRANCH" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=develop" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          repository: melt-umn/${{ matrix.repo }}
+          ref: ${{ steps.ref.outputs.ref }}
+          path: project
+
+      - working-directory: project
+        run: ${{ matrix.build }}
+      - working-directory: project
+        run: ${{ matrix.test }}
+
+  # Every trusted build publishes its jars by commit, for fetch-jars to find.
+  # It waits for vscode so it can include the language server too, but runs
+  # even if that failed.
+  commit-artifacts:
+    needs: [build, vscode]
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      github.event_name != 'pull_request'
+    runs-on: [self-hosted, melt-deploy]
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: silver-jars
+          path: jars
+      - if: needs.vscode.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: silverlsp
+          path: silverlsp
+      - run: |
+          dest="$MELT_ARTIFACTS/commit-artifacts/$GITHUB_SHA"
+          mkdir -p "$dest"
+          cp jars/*.jar "$dest/"
+          if [ -d silverlsp ]; then
+            find silverlsp -type f -exec cp {} "$dest/" \;
+          fi
+
+  # develop's latest good build becomes the stable jars, tarball, language
+  # server and docs.
+  deploy:
+    needs: [integration, docs, dist, vscode]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    runs-on: [self-hosted, melt-deploy]
+    concurrency:
+      group: ${{ github.workflow }}-deploy
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          pattern: silver-*
+      - uses: actions/download-artifact@v8
+        with:
+          name: silverlsp
+          path: artifacts/silverlsp
+      - run: |
+          stable="$MELT_ARTIFACTS/custom-stable-dump"
+          # Stage, then rename into place, so nobody downloads a mix of old
+          # and new jars.
+          incoming=$(mktemp -d "$stable/.incoming.XXXXXX")
+          cp artifacts/silver-jars/*.jar artifacts/silver-dist/silver-latest.tar.gz "$incoming/"
+          find artifacts/silverlsp -type f -exec cp {} "$incoming/" \;
+          for f in "$incoming"/*; do mv -f "$f" "$stable/"; done
+          rmdir "$incoming"
+          (
+            cd "$stable"
+            find . -maxdepth 1 -type f ! -name '.*' ! -name SHA256SUMS -printf '%P\0' |
+              sort -z | xargs -0 sha256sum > .SHA256SUMS.new
+            mv .SHA256SUMS.new SHA256SUMS
+          )
+
+          rsync -a --delete artifacts/silver-docs/ "$MELT_ARTIFACTS/custom-silver-doc/"
+      # TODO: rebuild melt-website, which picks these docs up, once it has a
+      # workflow (Jenkins ran /melt-umn/melt-website/master here).

@@ -1,24 +1,32 @@
 #!/usr/bin/env bash
 
+# Runs CI on this branch with the jars in jars/ instead of the ones fetch-jars
+# would bootstrap from, e.g. when a change needs a compiler built by a changed
+# compiler. Needs gh (https://cli.github.com), logged in with push access to
+# melt-umn/silver.
+
 set -eu
 
 cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 
-# if [[ -n "$(git status --porcelain)" ]]; then
-# 	echo "You have uncommitted changes! Refusing to run."
-# 	exit 1
-# fi
-
 branch_name="$(git rev-parse --abbrev-ref HEAD)"
-encoded_branch_name="$(python3 -c 'import urllib.parse, sys; print(urllib.parse.quote_plus(sys.argv[1]))' "$branch_name")"
-commit_hash="$(git rev-parse HEAD)"
+tag="override-$(git rev-parse HEAD)"
 
-# If your username on the your development machine doesn't match your username
-# on foundry, put a block in ~/.ssh/config like the following:
-#
-# Host foundry.remexre.xyz
-#   User nathan
-rsync -Pa jars/ foundry.remexre.xyz:/export/scratch/melt-jenkins/${commit_hash}-jars/ --exclude=silver-langserver-launcher.jar
+# CI builds what's on GitHub, so the jars have to go with that commit.
+if [ "$(git ls-remote --heads origin "$branch_name" | cut -f1)" != "$(git rev-parse HEAD)" ]; then
+  echo "Push $branch_name first: CI would build a different commit than this one." >&2
+  exit 1
+fi
 
-echo "Now go to https://foundry.remexre.xyz/jenkins/job/melt-umn/job/silver/job/$encoded_branch_name/build and"
-echo "pass /export/scratch/melt-jenkins/${commit_hash}-jars as OVERRIDE_JARS"
+# A draft release only people with push access can see; CI downloads it.
+mapfile -t jars < <(find jars -name '*.jar' ! -name silver-langserver-launcher.jar)
+gh release delete "$tag" --repo melt-umn/silver --cleanup-tag --yes 2>/dev/null || true
+gh release create "$tag" --repo melt-umn/silver --draft --title "$tag" \
+  --notes "Jars to bootstrap $branch_name from, made by upload-override-jars." \
+  "${jars[@]}"
+
+gh workflow run ci.yml --repo melt-umn/silver --ref "$branch_name" \
+  -f override_jars="$tag"
+
+echo "Started CI on $branch_name with $tag; follow it with:"
+echo "  gh run list --repo melt-umn/silver --workflow ci.yml --branch $branch_name"

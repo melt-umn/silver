@@ -1,0 +1,33 @@
+name: Set up Silver
+description: >-
+  Puts a Silver checkout on PATH, with the jars this workflow run built: what
+  silver.getSilverEnv() in melt-umn/jenkins-lib used to do.
+
+inputs:
+  silver:
+    description: The Silver checkout to use.
+    default: .
+  generated:
+    description: The directory to use as SILVER_GEN.
+    default: generated
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v8
+      with:
+        name: silver-jars
+        path: ${{ inputs.silver }}/jars
+
+    - shell: bash
+      env:
+        SILVER: ${{ inputs.silver }}
+        GEN: ${{ inputs.generated }}
+      run: |
+        mkdir -p "$GEN"
+        silver=$(realpath "$SILVER")
+        echo "$silver/support/bin" >> "$GITHUB_PATH"
+        echo "$silver/support/nailgun" >> "$GITHUB_PATH"
+        echo "SILVER_GEN=$(realpath "$GEN")" >> "$GITHUB_ENV"
+        # Shuffle the order grammar files load in, to catch build system bugs.
+        echo "SILVER__RANDOMIZE_FILE_ORDER_IN_GRAMMAR=1" >> "$GITHUB_ENV"
