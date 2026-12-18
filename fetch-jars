@@ -98,12 +98,18 @@ else
 fi
 
 mkdir -p jars
+# Says which commit and CI run built the jars; replaced below if the store has
+# one. --copper replaces only some of them, so it doesn't.
+rm -f jars/provenance
 
 if [[ -n "$LOCAL_STORE" && -d $LOCAL_STORE ]]; then
   # We have downloaded the jars before, just go copy them.
   for file in $FILES; do
       cp "$LOCAL_STORE/$file" jars/
   done
+  if [[ $* != *--copper* && -f $LOCAL_STORE/provenance ]]; then
+    cp "$LOCAL_STORE/provenance" jars/
+  fi
 else
   # Download the jars.
   # There's probably a better way to do this!
@@ -127,6 +133,14 @@ else
   for file in $FILES; do
       cp "$JARS_BAK/$file" jars/
   done
+
+  if [[ $* != *--copper* ]]; then
+    if wget -q -O "$JARS_BAK/provenance" "$REMOTE_STORE/provenance"; then
+      cp "$JARS_BAK/provenance" jars/
+    else
+      rm -f "$JARS_BAK/provenance"
+    fi
+  fi
 fi
 
 if [[ $* != *--keep-generated* && -d generated/src ]]; then

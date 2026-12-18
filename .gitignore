@@ -1,6 +1,7 @@
 # Silver generated things
 *.jar
 JARS-BAK
+jars/provenance
 build
 generated/bin
 generated/doc
