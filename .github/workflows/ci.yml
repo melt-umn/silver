@@ -295,8 +295,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # TODO: ableC's Jenkins job then built its 19 extensions; that
-          # belongs in a workflow of ableC's own.
+          # The extensions job builds ableC's extensions.
           - repo: ableC
             build: ./build --mwda
             test: ./mda-test && cd testing && ./build-test-artifact && ./runTests
@@ -363,6 +362,13 @@ jobs:
       - working-directory: project
         run: ${{ matrix.test }}
 
+  # ableC's extensions, against this build, as ableC's Jenkins job built them
+  # after Silver's. The workflow is ableC's, so ableC's CI builds them too.
+  extensions:
+    needs: [tests, tutorials, mwda]
+    # TODO: @develop, once ableC's CI is merged.
+    uses: melt-umn/ableC/.github/workflows/extensions.yml@remexre/github-actions
+
   # Every trusted build publishes its jars by commit, for fetch-jars to find.
   # It waits for vscode so it can include the language server too, but runs
   # even if that failed.
@@ -393,7 +399,7 @@ jobs:
   # develop's latest good build becomes the stable jars, tarball, language
   # server and docs.
   deploy:
-    needs: [integration, docs, dist, vscode]
+    needs: [integration, extensions, docs, dist, vscode]
     if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
     runs-on: [self-hosted, melt-deploy]
     concurrency:
