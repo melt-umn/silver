@@ -32,9 +32,21 @@ on:
         description: Use the latest Copper jars instead of the bootstrap ones.
         type: boolean
         default: false
+      rebuild:
+        description: >-
+          Rebuild and rerun everything, instead of reusing what was already
+          built or passed with the same inputs.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+
+# The runners' shared cache (ci-cache, from attribute-gramma's NixOS config)
+# skips checks that already passed with the same inputs, and ableC's workflow
+# also reuses builds from it.
+env:
+  CI_CACHE_REFRESH: ${{ inputs.rebuild && '1' || '' }}
 
 jobs:
   # Draft releases are only visible with push access, so only this job gets
@@ -70,6 +82,8 @@ jobs:
       github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name != github.repository
     runs-on: [self-hosted, melt]
+    outputs:
+      reused: ${{ steps.reuse.outputs.reused }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -77,7 +91,20 @@ jobs:
           # with `git describe --tags`.
           fetch-depth: 0
 
+      # If a trusted run already built this commit, e.g. on its branch before
+      # a fast-forward merge, use the jars it published.
+      - id: reuse
+        if: >-
+          (inputs.override_jars || 'no') == 'no' &&
+          !inputs.fetch_copper_jars && !inputs.rebuild
+        run: |
+          if ./fetch-jars "$GITHUB_SHA" --unstable; then
+            echo "reused=true" >>"$GITHUB_OUTPUT"
+            echo "Reused the jars built in $(sed -n 's/^run=//p' jars/provenance)." >>"$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Get jars to bootstrap from
+        if: steps.reuse.outputs.reused != 'true'
         env:
           OVERRIDE: ${{ inputs.override_jars || 'no' }}
         run: |
@@ -109,7 +136,8 @@ jobs:
       - if: inputs.fetch_copper_jars
         run: ./fetch-jars --copper
 
-      - run: ./deep-rebuild
+      - if: steps.reuse.outputs.reused != 'true'
+        run: ./deep-rebuild
 
       - uses: actions/upload-artifact@v7
         with:
@@ -192,7 +220,9 @@ jobs:
         with:
           name: silver-jars
           path: jars
-      - run: ./check-compile --clean --mwda
+      - run: |
+          ci-cache check "$(ci-cache key silver-mwda "$(git rev-parse 'HEAD^{tree}')")" \
+            "silver: modular well-definedness" -- ./check-compile --clean --mwda
 
   test-driver:
     needs: build
@@ -245,8 +275,12 @@ jobs:
         env:
           TEST: ${{ matrix.test }}
         run: |
-          ./set-generated-dir "$SILVER_GEN" "$TEST"
-          java -jar silver.testing.bin.jar "$TEST"
+          # shellcheck disable=SC2016 # The inner shell expands these.
+          ci-cache check "$(ci-cache key silver-test "$(git rev-parse 'HEAD^{tree}')" "$TEST")" \
+            "silver: $TEST" -- sh -c '
+              ./set-generated-dir "$SILVER_GEN" "$TEST"
+              java -jar silver.testing.bin.jar "$TEST"
+            '
 
   # Tutorials build from the release tarball, so they only see what make-dist
   # ships.
@@ -278,9 +312,12 @@ jobs:
           name: silver-dist
       - run: tar zxf silver-latest.tar.gz
       - working-directory: silver-latest/tutorials/${{ matrix.tutorial }}
+        env:
+          TUTORIAL: ${{ matrix.tutorial }}
         run: |
           mkdir -p "$RUNNER_TEMP/generated"
-          ./silver-compile --clean -G "$RUNNER_TEMP/generated"
+          ci-cache check "$(ci-cache key silver-tutorial "$GITHUB_SHA" "$TUTORIAL")" \
+            "silver: tutorial $TUTORIAL" -- ./silver-compile --clean -G "$RUNNER_TEMP/generated"
 
   # Build projects that depend on Silver against this build: the same-named
   # branch of each if it has one, else its develop. (In Jenkins, these were
@@ -295,10 +332,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The extensions job builds ableC's extensions.
-          - repo: ableC
-            build: ./build --mwda
-            test: ./mda-test && cd testing && ./build-test-artifact && ./runTests
+          # ableC is built and tested by the extensions job, before its
+          # extensions.
           - repo: Oberon0
             build: ./build-all-artifacts
             test: |
@@ -364,10 +399,18 @@ jobs:
           silver: silver
           generated: project/generated
 
+      # Build and test go together, since only passing is remembered, not
+      # what the build made.
       - working-directory: project
-        run: ${{ matrix.build }}
-      - working-directory: project
-        run: ${{ matrix.test }}
+        env:
+          REPO: ${{ matrix.repo }}
+          BUILD: ${{ matrix.build }}
+          TEST: ${{ matrix.test }}
+        run: |
+          key=$(ci-cache key integration "$(git -C ../silver rev-parse 'HEAD^{tree}')" \
+            "$REPO" "$(git rev-parse 'HEAD^{tree}')" "$BUILD" "$TEST")
+          # shellcheck disable=SC2016 # The inner shell expands these.
+          ci-cache check "$key" "$REPO: build and test" -- sh -c 'bash -ec "$BUILD" && bash -ec "$TEST"'
 
   # ableC's extensions, against this build, as ableC's Jenkins job built them
   # after Silver's. The workflow is ableC's, so ableC's CI builds them too.
@@ -375,14 +418,18 @@ jobs:
     needs: [tests, tutorials, mwda]
     # TODO: @develop, once ableC's CI is merged.
     uses: melt-umn/ableC/.github/workflows/extensions.yml@remexre/github-actions
+    with:
+      rebuild: ${{ inputs.rebuild == true }}
 
   # Every trusted build publishes its jars by commit, for fetch-jars to find.
   # It waits for vscode so it can include the language server too, but runs
   # even if that failed.
   commit-artifacts:
     needs: [build, vscode]
+    # Not if build reused this commit's jars: they're already there.
     if: >-
       !cancelled() && needs.build.result == 'success' &&
+      needs.build.outputs.reused != 'true' &&
       github.event_name != 'pull_request'
     runs-on: [self-hosted, melt-deploy]
     steps:
@@ -402,6 +449,10 @@ jobs:
           if [ -d silverlsp ]; then
             find silverlsp -type f -exec cp {} "$dest/" \;
           fi
+          # fetch-jars copies this into jars/, to say where they came from.
+          printf 'commit=%s\nrun=%s\n' "$GITHUB_SHA" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            > "$dest/provenance"
 
   # develop's latest good build becomes the stable jars, tarball, language
   # server and docs.
@@ -427,6 +478,9 @@ jobs:
           incoming=$(mktemp -d "$stable/.incoming.XXXXXX")
           cp artifacts/silver-jars/*.jar artifacts/silver-dist/silver-latest.tar.gz "$incoming/"
           find artifacts/silverlsp -type f -exec cp {} "$incoming/" \;
+          printf 'commit=%s\nrun=%s\n' "$GITHUB_SHA" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            > "$incoming/provenance"
           for f in "$incoming"/*; do mv -f "$f" "$stable/"; done
           rmdir "$incoming"
           (
