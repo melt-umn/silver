@@ -39,18 +39,22 @@ permissions:
 jobs:
   # Draft releases are only visible with push access, so only this job gets
   # contents: write; it hands the jars to the build as an artifact.
+  #
+  # It runs even when there's nothing to override. A skipped job skips every
+  # job downstream of it, not just build, unless each one's if: says otherwise.
   override-jars:
-    if: startsWith(inputs.override_jars, 'override-')
     runs-on: [self-hosted, melt]
     permissions:
       contents: write
     steps:
-      - env:
+      - if: startsWith(inputs.override_jars, 'override-')
+        env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.override_jars }}
         run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir jars
 
-      - uses: actions/upload-artifact@v7
+      - if: startsWith(inputs.override_jars, 'override-')
+        uses: actions/upload-artifact@v7
         with:
           name: override-jars
           path: jars/
@@ -60,12 +64,11 @@ jobs:
   # may need the jars it publishes to commit-artifacts to bootstrap from.
   build:
     needs: override-jars
-    # Run even when override-jars was skipped. Pull requests from branches in
-    # this repo already build on push, so only forks' pull requests build here.
+    # Pull requests from branches in this repo already build on push, so only
+    # forks' pull requests build here.
     if: >-
-      !failure() && !cancelled() &&
-      (github.event_name != 'pull_request' ||
-       github.event.pull_request.head.repo.full_name != github.repository)
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository
     runs-on: [self-hosted, melt]
     steps:
       - uses: actions/checkout@v7
