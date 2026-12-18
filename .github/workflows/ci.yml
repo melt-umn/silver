@@ -144,6 +144,15 @@ jobs:
         with:
           name: silver-jars
           path: jars
+      # language-server/build.sh expects Copper's runtime in the local Maven
+      # repository, which starts empty on every runner. Install the one Silver
+      # bootstraps with, as the version runtime/lsp4j asks for.
+      - run: |
+          version=$(sed -n '/<artifactId>copper-runtime</{n;s/.*<version>\(.*\)<\/version>.*/\1/p;}' runtime/lsp4j/pom.xml)
+          : "${version:?no copper-runtime version in runtime/lsp4j/pom.xml}"
+          mvn -B -q install:install-file -Dfile=jars/CopperRuntime.jar \
+            -DgroupId=edu.umn.cs.melt -DartifactId=copper-runtime \
+            -Dversion="$version" -Dpackaging=jar -DgeneratePom=true
       - run: ./make-vscode-extension
       - uses: actions/upload-artifact@v7
         with:
@@ -153,8 +162,9 @@ jobs:
             jars/silver-langserver-launcher.jar
           if-no-files-found: error
 
+  # The tarball includes the VS Code extension and the language server.
   dist:
-    needs: build
+    needs: [build, vscode]
     runs-on: [self-hosted, melt]
     steps:
       - uses: actions/checkout@v7
@@ -162,6 +172,10 @@ jobs:
         with:
           name: silver-jars
           path: jars
+      - uses: actions/download-artifact@v8
+        with:
+          name: silverlsp
+          path: .
       - run: ./make-dist latest
       - uses: actions/upload-artifact@v7
         with:
@@ -187,7 +201,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-silver
       - working-directory: test
-        run: silver --clean -I "$GITHUB_WORKSPACE/grammars" silver:testing:bin
+        # --one-jar, since by default the jar finds Silver's runtime by
+        # absolute paths into this runner's workspace.
+        run: silver --clean --one-jar -I "$GITHUB_WORKSPACE/grammars" silver:testing:bin
       - uses: actions/upload-artifact@v7
         with:
           name: silver-test-driver
