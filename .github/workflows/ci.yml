@@ -339,12 +339,19 @@ jobs:
         env:
           REPO: https://github.com/melt-umn/${{ matrix.repo }}.git
           BRANCH: ${{ github.head_ref || github.ref_name }}
+        # GitHub sometimes fails requests, so this retries, and only falls
+        # back to develop when the branch really isn't there.
         run: |
-          if git ls-remote --exit-code --heads "$REPO" "$BRANCH" >/dev/null; then
-            echo "ref=$BRANCH" >> "$GITHUB_OUTPUT"
-          else
-            echo "ref=develop" >> "$GITHUB_OUTPUT"
-          fi
+          for try in 1 2 3 4; do
+            rc=0
+            git ls-remote --exit-code --heads "$REPO" "$BRANCH" >/dev/null || rc=$?
+            case $rc in
+              0) echo "ref=$BRANCH" >> "$GITHUB_OUTPUT"; exit ;;
+              2) echo "ref=develop" >> "$GITHUB_OUTPUT"; exit ;;
+            esac
+            sleep $((try * 15))
+          done
+          exit 1
 
       - uses: actions/checkout@v7
         with:
