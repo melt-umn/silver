@@ -43,8 +43,11 @@ permissions:
   contents: read
 
 # The runners' shared cache (ci-cache, from attribute-gramma's NixOS config)
-# skips checks that already passed with the same inputs, and ableC's workflow
-# also reuses builds from it.
+# reuses builds and skips checks already done with the same inputs. For
+# Silver's build, that's its sources (not counting CI's own files, in .github)
+# and the jars it uses but doesn't build, like Copper's: so a commit with the
+# same sources as one built before, like a pull request's merge into develop,
+# reuses its build, and everything downstream of that keys on the build's.
 env:
   CI_CACHE_REFRESH: ${{ inputs.rebuild && '1' || '' }}
 
@@ -83,28 +86,16 @@ jobs:
       github.event.pull_request.head.repo.full_name != github.repository
     runs-on: [self-hosted, melt]
     outputs:
-      reused: ${{ steps.reuse.outputs.reused }}
+      key: ${{ steps.build.outputs.key }}
     steps:
       - uses: actions/checkout@v7
         with:
           # fetch-jars walks history, and make-compiler versions the compiler
-          # with `git describe --tags`.
+          # with `git describe --tags`. (A reused build keeps the version of
+          # the commit it was built for, which has the same sources.)
           fetch-depth: 0
 
-      # If a trusted run already built this commit, e.g. on its branch before
-      # a fast-forward merge, use the jars it published.
-      - id: reuse
-        if: >-
-          (inputs.override_jars || 'no') == 'no' &&
-          !inputs.fetch_copper_jars && !inputs.rebuild
-        run: |
-          if ./fetch-jars "$GITHUB_SHA" --unstable; then
-            echo "reused=true" >>"$GITHUB_OUTPUT"
-            echo "Reused the jars built in $(sed -n 's/^run=//p' jars/provenance)." >>"$GITHUB_STEP_SUMMARY"
-          fi
-
       - name: Get jars to bootstrap from
-        if: steps.reuse.outputs.reused != 'true'
         env:
           OVERRIDE: ${{ inputs.override_jars || 'no' }}
         run: |
@@ -136,8 +127,22 @@ jobs:
       - if: inputs.fetch_copper_jars
         run: ./fetch-jars --copper
 
-      - if: steps.reuse.outputs.reused != 'true'
-        run: ./deep-rebuild
+      - id: build
+        name: Build Silver
+        env:
+          # Bootstrapping from other jars means something's off that the key
+          # doesn't see, so build again.
+          CI_CACHE_REFRESH: ${{ (inputs.rebuild || (inputs.override_jars || 'no') != 'no') && '1' || '' }}
+        run: |
+          inputs=$(for jar in jars/*.jar; do
+            case ${jar##*/} in
+              silver.*) ;; # What the build makes.
+              *) sha256sum "$jar" ;;
+            esac
+          done)
+          key=$(ci-cache key silver "$(ci-cache tree .)" "$inputs" ./deep-rebuild)
+          echo "key=$key" >>"$GITHUB_OUTPUT"
+          ci-cache build "$key" . silver -- ./deep-rebuild
 
       - uses: actions/upload-artifact@v7
         with:
@@ -172,16 +177,26 @@ jobs:
         with:
           name: silver-jars
           path: jars
-      # language-server/build.sh expects Copper's runtime in the local Maven
-      # repository, which starts empty on every runner. Install the one Silver
-      # bootstraps with, as the version runtime/lsp4j asks for.
-      - run: |
-          version=$(sed -n '/<artifactId>copper-runtime</{n;s/.*<version>\(.*\)<\/version>.*/\1/p;}' runtime/lsp4j/pom.xml)
-          : "${version:?no copper-runtime version in runtime/lsp4j/pom.xml}"
-          mvn -B -q install:install-file -Dfile=jars/CopperRuntime.jar \
-            -DgroupId=edu.umn.cs.melt -DartifactId=copper-runtime \
-            -Dversion="$version" -Dpackaging=jar -DgeneratePom=true
-      - run: ./make-vscode-extension
+      - env:
+          SILVER_KEY: ${{ needs.build.outputs.key }}
+          BUILD: |
+            # language-server/build.sh expects Copper's runtime in the local
+            # Maven repository, which starts empty on every runner. Install
+            # the one Silver bootstraps with, as the version runtime/lsp4j
+            # asks for.
+            version=$(sed -n '/<artifactId>copper-runtime</{n;s/.*<version>\(.*\)<\/version>.*/\1/p;}' runtime/lsp4j/pom.xml)
+            : "${version:?no copper-runtime version in runtime/lsp4j/pom.xml}"
+            mvn -B -q install:install-file -Dfile=jars/CopperRuntime.jar \
+              -DgroupId=edu.umn.cs.melt -DartifactId=copper-runtime \
+              -Dversion="$version" -Dpackaging=jar -DgeneratePom=true
+            ./make-vscode-extension
+            # Only the extension and the launcher are used after this, so
+            # don't cache the rest.
+            rm -rf support/vs-code/silverlsp/node_modules runtime/lsp4j/target \
+              language-server/target language-server/*/target
+        run: |
+          ci-cache build "$(ci-cache key silver-vscode "$SILVER_KEY")" . "silver: VS Code extension" -- \
+            bash -ec "$BUILD"
       - uses: actions/upload-artifact@v7
         with:
           name: silverlsp
@@ -204,7 +219,11 @@ jobs:
         with:
           name: silverlsp
           path: .
-      - run: ./make-dist latest
+      - env:
+          SILVER_KEY: ${{ needs.build.outputs.key }}
+        run: |
+          ci-cache build "$(ci-cache key silver-dist "$SILVER_KEY")" . "silver: release tarball" -- \
+            ./make-dist latest
       - uses: actions/upload-artifact@v7
         with:
           name: silver-dist
@@ -220,8 +239,10 @@ jobs:
         with:
           name: silver-jars
           path: jars
-      - run: |
-          ci-cache check "$(ci-cache key silver-mwda "$(git rev-parse 'HEAD^{tree}')")" \
+      - env:
+          SILVER_KEY: ${{ needs.build.outputs.key }}
+        run: |
+          ci-cache check "$(ci-cache key silver-mwda "$SILVER_KEY")" \
             "silver: modular well-definedness" -- ./check-compile --clean --mwda
 
   test-driver:
@@ -243,7 +264,7 @@ jobs:
   # Tests and integration are where most of the compute goes, so a newer push
   # to the same branch cancels them.
   tests:
-    needs: test-driver
+    needs: [build, test-driver]
     runs-on: [self-hosted, melt]
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-test-${{ matrix.test }}
@@ -273,10 +294,11 @@ jobs:
           path: test
       - working-directory: test
         env:
+          SILVER_KEY: ${{ needs.build.outputs.key }}
           TEST: ${{ matrix.test }}
         run: |
           # shellcheck disable=SC2016 # The inner shell expands these.
-          ci-cache check "$(ci-cache key silver-test "$(git rev-parse 'HEAD^{tree}')" "$TEST")" \
+          ci-cache check "$(ci-cache key silver-test "$SILVER_KEY" "$TEST")" \
             "silver: $TEST" -- sh -c '
               ./set-generated-dir "$SILVER_GEN" "$TEST"
               java -jar silver.testing.bin.jar "$TEST"
@@ -285,7 +307,7 @@ jobs:
   # Tutorials build from the release tarball, so they only see what make-dist
   # ships.
   tutorials:
-    needs: dist
+    needs: [build, dist]
     runs-on: [self-hosted, melt]
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-tutorial-${{ matrix.tutorial }}
@@ -313,17 +335,18 @@ jobs:
       - run: tar zxf silver-latest.tar.gz
       - working-directory: silver-latest/tutorials/${{ matrix.tutorial }}
         env:
+          SILVER_KEY: ${{ needs.build.outputs.key }}
           TUTORIAL: ${{ matrix.tutorial }}
         run: |
           mkdir -p "$RUNNER_TEMP/generated"
-          ci-cache check "$(ci-cache key silver-tutorial "$GITHUB_SHA" "$TUTORIAL")" \
+          ci-cache check "$(ci-cache key silver-tutorial "$SILVER_KEY" "$TUTORIAL")" \
             "silver: tutorial $TUTORIAL" -- ./silver-compile --clean -G "$RUNNER_TEMP/generated"
 
   # Build projects that depend on Silver against this build: the same-named
   # branch of each if it has one, else its develop. (In Jenkins, these were
   # separate jobs given SILVER_BASE, a path to this build's workspace.)
   integration:
-    needs: [tests, tutorials, mwda]
+    needs: [build, tests, tutorials, mwda]
     runs-on: [self-hosted, melt]
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-integration-${{ matrix.repo }}
@@ -403,12 +426,12 @@ jobs:
       # what the build made.
       - working-directory: project
         env:
+          SILVER_KEY: ${{ needs.build.outputs.key }}
           REPO: ${{ matrix.repo }}
           BUILD: ${{ matrix.build }}
           TEST: ${{ matrix.test }}
         run: |
-          key=$(ci-cache key integration "$(git -C ../silver rev-parse 'HEAD^{tree}')" \
-            "$REPO" "$(git rev-parse 'HEAD^{tree}')" "$BUILD" "$TEST")
+          key=$(ci-cache key integration "$SILVER_KEY" "$REPO" "$(ci-cache tree .)" "$BUILD" "$TEST")
           # shellcheck disable=SC2016 # The inner shell expands these.
           ci-cache check "$key" "$REPO: build and test" -- sh -c 'bash -ec "$BUILD" && bash -ec "$TEST"'
 
@@ -426,10 +449,8 @@ jobs:
   # even if that failed.
   commit-artifacts:
     needs: [build, vscode]
-    # Not if build reused this commit's jars: they're already there.
     if: >-
       !cancelled() && needs.build.result == 'success' &&
-      needs.build.outputs.reused != 'true' &&
       github.event_name != 'pull_request'
     runs-on: [self-hosted, melt-deploy]
     steps:
