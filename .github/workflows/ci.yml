@@ -42,6 +42,11 @@ on:
 permissions:
   contents: read
 
+# Rather than bash -e, so a failure in a pipeline fails the step too.
+defaults:
+  run:
+    shell: bash
+
 # The runners' shared cache (ci-cache, from attribute-gramma's NixOS config)
 # reuses builds and skips checks already done with the same inputs. For
 # Silver's build, that's its sources (not counting CI's own files, in .github)
@@ -99,14 +104,25 @@ jobs:
         env:
           OVERRIDE: ${{ inputs.override_jars || 'no' }}
         run: |
+          # fetch-jars asks GitHub where develop is, which sometimes hangs for
+          # minutes; this tries again if it takes too long.
+          fetch_jars() {
+            local try rc
+            for try in 1 2 3 4 5; do
+              rc=0
+              timeout 180 ./fetch-jars "$@" || rc=$?
+              [ "$rc" = 124 ] && [ "$try" != 5 ] || return "$rc"
+              sleep $((try * 10 + RANDOM % 10))
+            done
+          }
           case "$OVERRIDE" in
             no)
               # For a pull request merged into develop, start from the merged
               # branch's jars, in case it changed something the bootstrap needs.
               if [ "$GITHUB_REF" = refs/heads/develop ] && git rev-parse -q --verify HEAD^2 >/dev/null; then
-                ./fetch-jars HEAD^2 || ./fetch-jars
+                fetch_jars HEAD^2 || fetch_jars
               else
-                ./fetch-jars
+                fetch_jars
               fi
               ;;
             override-*)
@@ -114,7 +130,7 @@ jobs:
             *)
               # "develop", or a branch: the jars built from its latest commit.
               git fetch origin "$OVERRIDE"
-              ./fetch-jars FETCH_HEAD
+              fetch_jars FETCH_HEAD
               ;;
           esac
 

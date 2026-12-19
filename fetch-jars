@@ -50,11 +50,23 @@ fi
 # Get the hash of the latest commit on develop.
 # This always gives the latest commit regardless of if the repo is up to date,
 # and works in a Jenkins checkout.
-DEVELOP=$(git ls-remote https://github.com/melt-umn/silver develop | cut -f1 | head -n1)
+# GitHub sometimes fails these requests, so this tries a few times.
+DEVELOP=""
+for try in 1 2 3; do
+  DEVELOP=$(git ls-remote https://github.com/melt-umn/silver develop | cut -f1 | head -n1)
+  [[ -n $DEVELOP ]] && break
+  [[ $try == 3 ]] || sleep $((try * 5))
+done
 
 # Look for jars in the current commit and its parents.
 # First, check that we are inside a git repo.
 if [[ -z $rev ]] && git rev-parse --is-inside-work-tree 1> /dev/null 2> /dev/null; then
+  # Without it, the walk below finds nothing, and the stable jars would be
+  # used in place of this branch's.
+  if [[ -z $DEVELOP ]]; then
+    echo "Couldn't get develop's latest commit from GitHub." >&2
+    exit 1
+  fi
   # Walk the history in topological order, fully exploring each chain of commits
   # before newer commits from other merged chain.
   for commit in $(git rev-list --topo-order HEAD "^$DEVELOP"); do
