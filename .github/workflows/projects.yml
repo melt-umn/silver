@@ -1,0 +1,190 @@
+# Builds and tests the projects Silver's Jenkinsfile built after Silver, as
+# jenkins-lib's melt.buildProject did.
+#
+# Silver's CI calls this to build every one of them against the jars it just
+# built; each project's own CI calls it to build just that project, against the
+# jars fetch-jars finds. The repository that called it is used as of the commit
+# being tested. Silver, or the project, otherwise comes from the branch with the
+# same name as the caller's, else develop.
+#
+# A build and test that passed goes in the runners' shared cache (ci-cache,
+# from attribute-gramma's NixOS config), keyed by the project's sources and
+# what's in Silver's jars, and isn't run again for the same ones: so a project's
+# own CI and Silver's, with the same jars, don't both run it.
+
+name: Projects
+
+on:
+  workflow_call:
+    inputs:
+      rebuild:
+        description: Ignore the cache, and rerun everything.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Rather than bash -e, so a failure in a pipeline fails the step too.
+defaults:
+  run:
+    shell: bash
+
+env:
+  BRANCH: ${{ github.head_ref || github.ref_name }}
+  CALLER: ${{ github.event.repository.name }}
+  CI_CACHE_REFRESH: ${{ inputs.rebuild && '1' || '' }}
+
+jobs:
+  project:
+    runs-on: [self-hosted, melt]
+    # A newer push to the same branch cancels these.
+    concurrency:
+      group: ${{ github.repository }}-${{ github.workflow }}-${{ github.ref }}-project-${{ matrix.repo }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        # Silver's CI builds every project its Jenkinsfile did; a project's own
+        # CI builds just itself. (ableC's are in ableC's extensions.yml.)
+        # TODO: Jenkins also built /internal/matlab, a private repo; that needs
+        # a token, so it isn't here yet.
+        repo: >-
+          ${{ fromJSON(github.event.repository.name == 'silver' && '[
+            "Oberon0", "meta-ocaml-lite", "lambda-calculus",
+            "rewriting-regex-matching", "rewriting-optimization-demo",
+            "caml-light", "tree-sharing-demo", "foil"
+          ]' || format('["{0}"]', github.event.repository.name)) }}
+    env:
+      REPO: ${{ matrix.repo }}
+    steps:
+      # The caller, as of the commit being tested.
+      - if: github.event.repository.name == 'silver'
+        uses: actions/checkout@v7
+        with:
+          path: silver
+      - if: github.event.repository.name != 'silver'
+        uses: actions/checkout@v7
+        with:
+          path: project
+
+      - name: Get ${{ github.event.repository.name == 'silver' && matrix.repo || 'Silver' }}
+        run: |
+          # GitHub sometimes fails requests, or leaves them hanging when every
+          # job clones at once; these retry. A transfer that stalls gives up
+          # after 30s, and anything else after 2 minutes, not git's 5. Waits
+          # are staggered, so jobs don't all retry together.
+          export GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=30
+          backoff() {
+            sleep $(($1 * 10 + RANDOM % 10))
+          }
+          # Prints the branch to use for a repository: ours if it has it, else
+          # develop. Only "no such branch" falls back to develop.
+          ref() {
+            local try rc
+            for try in 1 2 3 4 5; do
+              rc=0
+              timeout 60 git ls-remote --exit-code --heads "https://github.com/melt-umn/$1.git" "$BRANCH" >/dev/null || rc=$?
+              case $rc in
+                0) echo "$BRANCH"; return ;;
+                2) echo develop; return ;;
+              esac
+              backoff "$try"
+            done
+            echo "Couldn't look up $1's branches." >&2
+            return 1
+          }
+          # Clones a repository into DIR, starting over each time: a clone can
+          # fail after making DIR, e.g. getting a partial clone's files.
+          get() {
+            local repo=$1 dir=$2 branch try
+            shift 2
+            branch=$(ref "$repo")
+            for try in 1 2 3 4 5; do
+              timeout 120 git clone -q "$@" --branch "$branch" "https://github.com/melt-umn/$repo.git" "$dir" && break
+              rm -rf "$dir"
+              [ "$try" = 5 ] && return 1
+              backoff "$try"
+            done
+            echo "- **$repo**: $branch, at [$(git -C "$dir" rev-parse --short=9 HEAD)](https://github.com/melt-umn/$repo/commit/$(git -C "$dir" rev-parse HEAD))" >>"$GITHUB_STEP_SUMMARY"
+          }
+          if [ "$CALLER" = silver ]; then
+            get "$REPO" project --depth 1
+          else
+            # fetch-jars walks Silver's history, looking for a commit with jars.
+            get silver silver --filter=blob:none
+          fi
+
+      # Silver's CI uses the jars it just built. Otherwise, fetch-jars gets the
+      # newest ones built on Silver's branch, else the stable ones.
+      - if: github.event.repository.name == 'silver'
+        uses: actions/download-artifact@v8
+        with:
+          name: silver-jars
+          path: silver/jars
+      - name: Get Silver's jars
+        working-directory: silver
+        run: |
+          if [ "$CALLER" = silver ]; then
+            from="this run's"
+          else
+            # fetch-jars asks GitHub where develop is, which sometimes hangs
+            # for minutes or fails; this tries again.
+            for try in 1 2 3 4 5; do
+              rc=0
+              timeout 180 ./fetch-jars || rc=$?
+              [ "$rc" = 0 ] && break
+              [ "$try" = 5 ] && exit "$rc"
+              sleep $((try * 10 + RANDOM % 10))
+            done
+            commit=$(sed -n 's/^commit=//p' jars/provenance 2>/dev/null || true)
+            run=$(sed -n 's/^run=//p' jars/provenance 2>/dev/null || true)
+            if [ -n "$commit" ]; then
+              from="published for ${commit:0:9} by [silver run ${run##*/}]($run)"
+            else
+              from="from before CI recorded runs"
+            fi
+          fi
+          echo "- **Silver's jars**: $from" >>"$GITHUB_STEP_SUMMARY"
+          # Silver's jars count by what's in them, so the same jars share
+          # passes, whichever run they came from.
+          echo "SILVER_ID=silver-jars@$(cd jars && export LC_ALL=C && sha256sum -- *.jar | sha256sum | cut -d' ' -f1)" >>"$GITHUB_ENV"
+          # What jenkins-lib's silver.getSilverEnv() set up.
+          echo "$PWD/support/bin" >>"$GITHUB_PATH"
+          echo "$PWD/support/nailgun" >>"$GITHUB_PATH"
+          mkdir -p ../project/generated
+          echo "SILVER_GEN=$(realpath ../project/generated)" >>"$GITHUB_ENV"
+          # Shuffle the order grammar files load in, to catch build system bugs.
+          echo "SILVER__RANDOMIZE_FILE_ORDER_IN_GRAMMAR=1" >>"$GITHUB_ENV"
+
+      # Build and test go together, since only passing is remembered, not what
+      # the build made.
+      - name: Build and test
+        working-directory: project
+        run: |
+          # Each project's Jenkinsfile's commands. (They're expanded by the
+          # shell that runs them.)
+          # shellcheck disable=SC2016
+          case $REPO in
+            Oberon0)
+              BUILD=./build-all-artifacts
+              TEST='
+                for d in examples/negative/name_errors/L{1,3,4} \
+                         examples/negative/{parse,type}_errors/L{1,2,3,4} \
+                         examples/positive/L{1,2,3,4}; do
+                  (cd "$d" && ./run test)
+                done' ;;
+            meta-ocaml-lite | foil)
+              BUILD="./build --clean --mwda" TEST=./run-tests ;;
+            caml-light)
+              BUILD=./silver-compile TEST=./run-tests ;;
+            lambda-calculus | rewriting-regex-matching | rewriting-optimization-demo | tree-sharing-demo)
+              BUILD=./build TEST=./run-tests ;;
+            *)
+              echo "$REPO isn't one of the projects this knows how to build; add it." >&2
+              exit 1 ;;
+          esac
+          export BUILD TEST
+          key=$(ci-cache key project "$SILVER_ID" "$REPO" "$(ci-cache tree .)" "$BUILD" "$TEST")
+          # shellcheck disable=SC2016 # The inner shell expands these.
+          ci-cache check "$key" "$REPO: build and test" -- sh -c 'bash -ec "$BUILD" && bash -ec "$TEST"'

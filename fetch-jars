@@ -7,7 +7,8 @@ set -eu
 # falling back to develop.
 # If --unstable is specified, always fetch from CI's per-commit artifacts.
 # If --local is specified, only fetch jars from the local cache.
-# If --copper is specified, only fetch the Copper jars.
+# If --copper is specified, only fetch the Copper jars: the latest ones Copper's
+# CI published from its develop branch, regardless of the revision.
 # If --keep-generated is specified, do not delete the generated file cache.
 
 # Parse command line argumants.
@@ -52,15 +53,17 @@ fi
 # and works in a Jenkins checkout.
 # GitHub sometimes fails these requests, so this tries a few times.
 DEVELOP=""
-for try in 1 2 3; do
-  DEVELOP=$(git ls-remote https://github.com/melt-umn/silver develop | cut -f1 | head -n1)
-  [[ -n $DEVELOP ]] && break
-  [[ $try == 3 ]] || sleep $((try * 5))
-done
+if [[ $* != *--copper* ]]; then
+  for try in 1 2 3; do
+    DEVELOP=$(git ls-remote https://github.com/melt-umn/silver develop | cut -f1 | head -n1)
+    [[ -n $DEVELOP ]] && break
+    [[ $try == 3 ]] || sleep $((try * 5))
+  done
+fi
 
 # Look for jars in the current commit and its parents.
 # First, check that we are inside a git repo.
-if [[ -z $rev ]] && git rev-parse --is-inside-work-tree 1> /dev/null 2> /dev/null; then
+if [[ -z $rev && $* != *--copper* ]] && git rev-parse --is-inside-work-tree 1> /dev/null 2> /dev/null; then
   # Without it, the walk below finds nothing, and the stable jars would be
   # used in place of this branch's.
   if [[ -z $DEVELOP ]]; then
@@ -82,7 +85,12 @@ if [[ -z $rev ]] && git rev-parse --is-inside-work-tree 1> /dev/null 2> /dev/nul
 fi
 
 # Figure out how to obtain the jars from the revision we chose.
-if [[ $* == *--local* ]]; then
+if [[ $* == *--copper* ]]; then
+  echo "Fetching latest Copper jars..."
+  LOCAL_STORE=
+  REMOTE_STORE="https://attribute-gramma.rs/downloads/copper-dev/jars"
+  JARS_BAK=JARS-BAK/copper
+elif [[ $* == *--local* ]]; then
   if [[ -z $rev ]]; then
     echo "Failed to find local jars for the specified revision."
     exit 1

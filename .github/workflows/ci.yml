@@ -9,7 +9,9 @@
 #   artifact store, at $MELT_ARTIFACTS. It's served as:
 #     commit-artifacts/<sha>/ -> https://attribute-gramma.rs/commit-artifacts/
 #     custom-stable-dump/     -> https://attribute-gramma.rs/downloads/silver-dev/jars/
-#     custom-silver-doc/      -> read by melt-website's fetch-docs
+#     custom-silver-doc/      -> read by melt-website's CI, for the site
+#   Copper's CI publishes its develop branch's jars there too, for
+#   fetch-jars --copper, and melt-website's CI publishes the site.
 #
 # Pull requests from forks run on our hardware too, so they wait for a
 # maintainer's approval (the "Require approval for all external contributors"
@@ -29,7 +31,9 @@ on:
           ./upload-override-jars made.
         default: "no"
       fetch_copper_jars:
-        description: Use the latest Copper jars instead of the bootstrap ones.
+        description: >-
+          Use the latest Copper jars, which Copper's CI published from its
+          develop branch, instead of the bootstrap ones.
         type: boolean
         default: false
       rebuild:
@@ -361,95 +365,14 @@ jobs:
   # Build projects that depend on Silver against this build: the same-named
   # branch of each if it has one, else its develop. (In Jenkins, these were
   # separate jobs given SILVER_BASE, a path to this build's workspace.)
+  # The projects Silver's Jenkinsfile built after Silver, against this build.
+  # The workflow is shared with their own CI, which builds each against
+  # Silver's published jars.
   integration:
     needs: [build, tests, tutorials, mwda]
-    runs-on: [self-hosted, melt]
-    concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-integration-${{ matrix.repo }}
-      cancel-in-progress: true
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # ableC is built and tested by the extensions job, before its
-          # extensions.
-          - repo: Oberon0
-            build: ./build-all-artifacts
-            test: |
-              for d in examples/negative/name_errors/L{1,3,4} \
-                       examples/negative/{parse,type}_errors/L{1,2,3,4} \
-                       examples/positive/L{1,2,3,4}; do
-                (cd "$d" && ./run test)
-              done
-          - repo: meta-ocaml-lite
-            build: ./build --clean --mwda
-            test: ./run-tests
-          - repo: lambda-calculus
-            build: ./build
-            test: ./run-tests
-          - repo: rewriting-regex-matching
-            build: ./build
-            test: ./run-tests
-          - repo: rewriting-optimization-demo
-            build: ./build
-            test: ./run-tests
-          - repo: caml-light
-            build: ./silver-compile
-            test: ./run-tests
-          - repo: tree-sharing-demo
-            build: ./build
-            test: ./run-tests
-          - repo: foil
-            build: ./build --clean --mwda
-            test: ./run-tests
-          # TODO: Jenkins also built /internal/matlab, a private repo; that
-          # needs a token, so it isn't here yet.
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: silver
-
-      - id: ref
-        env:
-          REPO: https://github.com/melt-umn/${{ matrix.repo }}.git
-          BRANCH: ${{ github.head_ref || github.ref_name }}
-        # GitHub sometimes fails requests, so this retries, and only falls
-        # back to develop when the branch really isn't there.
-        run: |
-          for try in 1 2 3 4; do
-            rc=0
-            git ls-remote --exit-code --heads "$REPO" "$BRANCH" >/dev/null || rc=$?
-            case $rc in
-              0) echo "ref=$BRANCH" >> "$GITHUB_OUTPUT"; exit ;;
-              2) echo "ref=develop" >> "$GITHUB_OUTPUT"; exit ;;
-            esac
-            sleep $((try * 15))
-          done
-          exit 1
-
-      - uses: actions/checkout@v7
-        with:
-          repository: melt-umn/${{ matrix.repo }}
-          ref: ${{ steps.ref.outputs.ref }}
-          path: project
-      # After checking out project, which would empty project/generated.
-      - uses: ./silver/.github/actions/setup-silver
-        with:
-          silver: silver
-          generated: project/generated
-
-      # Build and test go together, since only passing is remembered, not
-      # what the build made.
-      - working-directory: project
-        env:
-          SILVER_KEY: ${{ needs.build.outputs.key }}
-          REPO: ${{ matrix.repo }}
-          BUILD: ${{ matrix.build }}
-          TEST: ${{ matrix.test }}
-        run: |
-          key=$(ci-cache key integration "$SILVER_KEY" "$REPO" "$(ci-cache tree .)" "$BUILD" "$TEST")
-          # shellcheck disable=SC2016 # The inner shell expands these.
-          ci-cache check "$key" "$REPO: build and test" -- sh -c 'bash -ec "$BUILD" && bash -ec "$TEST"'
+    uses: ./.github/workflows/projects.yml
+    with:
+      rebuild: ${{ inputs.rebuild == true }}
 
   # ableC's extensions, against this build, as ableC's Jenkins job built them
   # after Silver's. The workflow is ableC's, so ableC's CI builds them too.
@@ -528,5 +451,10 @@ jobs:
           )
 
           rsync -a --delete artifacts/silver-docs/ "$MELT_ARTIFACTS/custom-silver-doc/"
-      # TODO: rebuild melt-website, which picks these docs up, once it has a
-      # workflow (Jenkins ran /melt-umn/melt-website/master here).
+
+  # The site, with the docs deploy just published, as Jenkins rebuilt
+  # /melt-umn/melt-website/master after deploying.
+  website:
+    needs: deploy
+    # TODO: @master, once melt-website's CI is merged.
+    uses: melt-umn/melt-website/.github/workflows/site.yml@remexre/github-actions
