@@ -16,7 +16,7 @@ import silver:compiler:extension:patternmatching only Arrow_kwd, Vbar_kwd; -- TO
 import silver:compiler:translation:java:core;
 import silver:compiler:translation:java:type;
 
-import silver:compiler:modification:let_fix only lexicalLocalDef, LocalBinding, localBinding, localBindings, renderLocalBinding, bindScope, localInlineMaxChars;
+import silver:compiler:modification:let_fix only lexicalLocalDef, LocalBinding, localBinding, localBindings, renderLocalBinding, bindScope, localInlineMaxChars, javaMethodLength;
 
 import silver:compiler:modification:list; -- Oh no, this is a hack! TODO
 
@@ -57,7 +57,7 @@ synthesized attribute armTranslations :: [ArmTranslation];
 
 {-- How much Java an arm's value puts in the match's eval method. -}
 fun armValueLength Integer ::= a::ArmTranslation =
-  case a of armTrans(_, _, (stmts, e), _) -> length(stmts) + length(e) end;
+  case a of armTrans(_, _, (stmts, e), _) -> javaMethodLength(stmts) + javaMethodLength(e) end;
 
 {--
  - The Java for an arm.

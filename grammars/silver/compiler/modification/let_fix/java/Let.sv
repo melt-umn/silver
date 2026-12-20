@@ -27,7 +27,7 @@ top::Expr ::= la::AssignExpr  e::Expr
   -- Whether decls is empty. (Not `decls == ""`, which would flatten decls.)
   local noDecls :: Boolean = null(fst(scope)) && !e.hoistedTranslation.isJust;
   -- Whether our Java may leave our closure, for the method around it: see localInlineMaxChars.
-  local small :: Boolean = length(decls) + length(result) <= localInlineMaxChars;
+  local small :: Boolean = javaMethodLength(decls) + javaMethodLength(result) <= localInlineMaxChars;
   -- This has the same Java type as closureExpr.eval().
   local resultExpr :: String = s"((${ty})(${result}))";
 

@@ -60,18 +60,43 @@ propagate localBindings on AssignExpr;
  -  - only inline a local if the scope's Java, after inlining it, is at most this long. This keeps
  -    a chain of lets, each used once, from adding up to one method;
  -  - only drop a let's closure, so that its Java goes in place or before a return (see
- -    hoistedTranslation), if that Java is at most this long;
- -  - only leave the bodies of a match's arms in the match's eval method if they add up to at
- -    most this long; if not, each arm's body that's longer than its share goes in a closure of its
- -    own (see matchPrimitiveReal). The case compiler gives each arm a let (of __match_fail), whose
- -    closure used to keep each arm's body in a method of its own.
+ -    hoistedTranslation), if the part of that Java in its closure's method (its javaMethodLength)
+ -    is at most this long;
+ -  - only leave the bodies of a match's arms in the match's eval method if the parts of them in
+ -    that method add up to at most this long; if not, each arm's body that's longer than its
+ -    share goes in a closure of its own (see matchPrimitiveReal). The case compiler gives each arm
+ -    a let (of __match_fail), whose closure used to keep each arm's body in a method of its own.
  - So each of these makes a method at most about this much bigger (8000 characters of Java are a
  - few KB of bytecode), which keeps it within what javac (64KB of bytecode) and the JIT (8000
- - bytes) take, unless it was close already. It doesn't bound what several lets in the strict operands of one expression add to one method
- - (e.g. `(let ... end) + (let ... end)`, or the branches of a chain of ifs): each of those can add
- - up to this much.
+ - bytes) take, unless it was close already. It doesn't bound what several lets in the strict
+ - operands of one expression add to one method (e.g. `(let ... end) + (let ... end)`, or the
+ - branches of a chain of ifs): each of those can add up to this much.
+ - The last two only count the Java that would really move, and not the bodies of anonymous
+ - classes in it (e.g. the thunks of lazy arguments, or the PatternLazy of a match), which are
+ - methods of their own wherever they are. Keeping a closure that we didn't need to costs two
+ - frames of Java stack (Thunk.eval and the closure's eval) each time it runs, which adds up in
+ - a deep recursion: e.g. composeSubst's case compiles to a few lets around a match whose arms
+ - are matches, and the type checker composes substitutions as deep as a long expression.
  -}
 global localInlineMaxChars :: Integer = 8000;
+
+{--
+ - About how much of the Java `s` (an expression, or declarations) is in the method it's in, in
+ - characters: all of it but the bodies of the anonymous classes (and lambdas) in it, which are
+ - methods of their own. A { after a ] starts an array initializer, which isn't. We skip string
+ - and character literals and comments, and if the braces in the rest don't match, we give up
+ - and count all of `s`. This is only a heuristic; it doesn't matter for correctness.
+ - (Silver can only see a string one character at a time by recursion, as deep as the string is
+ - long, so this is Java.)
+ -}
+function javaMethodLength
+Integer ::= s::String
+{
+  return length(s);
+} foreign {
+  -- Character codes: 10 \n, 34 ", 39 ', 42 *, 47 /, 92 \, 93 ], 123 {, 125 }.
+  "java" : return "Integer.valueOf(((java.util.function.ToIntFunction<String>)(jmlS) -> { int jmlN = jmlS.length(), jmlInner = 0, jmlOwn = 0, jmlTop = 0, jmlStart = 0, jmlPrev = 0; java.util.BitSet jmlStack = new java.util.BitSet(); for (int jmlI = 0; jmlI < jmlN; jmlI++) { int jmlC = jmlS.charAt(jmlI); if (jmlC == 34 || jmlC == 39) { for (jmlI++; jmlI < jmlN && jmlS.charAt(jmlI) != jmlC; jmlI++) { if (jmlS.charAt(jmlI) == 92) jmlI++; } } else if (jmlC == 47 && jmlI + 1 < jmlN && jmlS.charAt(jmlI + 1) == 47) { while (jmlI + 1 < jmlN && jmlS.charAt(jmlI + 1) != 10) jmlI++; continue; } else if (jmlC == 47 && jmlI + 1 < jmlN && jmlS.charAt(jmlI + 1) == 42) { for (jmlI += 2; jmlI + 1 < jmlN && !(jmlS.charAt(jmlI) == 42 && jmlS.charAt(jmlI + 1) == 47); jmlI++) {} jmlI++; continue; } else if (jmlC == 123) { boolean jmlMethod = jmlPrev != 93; jmlStack.set(jmlTop++, jmlMethod); if (jmlMethod && jmlOwn++ == 0) jmlStart = jmlI; } else if (jmlC == 125) { if (jmlTop == 0) return jmlN; if (jmlStack.get(--jmlTop) && --jmlOwn == 0) jmlInner += jmlI - jmlStart + 1; } if (!Character.isWhitespace(jmlC)) jmlPrev = jmlC; } return jmlTop == 0 ? jmlN - jmlInner : jmlN; }).applyAsInt(%s%.toString()))";
+}
 
 {--
  - The deepest, in braces, that a local's use may be in its scope's Java, for us to inline it.
