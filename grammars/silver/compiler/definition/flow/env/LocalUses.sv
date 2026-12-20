@@ -1,0 +1,69 @@
+grammar silver:compiler:definition:flow:env;
+
+-- `import` is file-local, and `propagate` only covers the productions visible in this file,
+-- so these repeat the imports of Expr.sv.
+import silver:compiler:definition:type:syntax;
+import silver:compiler:definition:type;
+import silver:compiler:modification:copper;
+import silver:compiler:modification:primitivepattern;
+import silver:compiler:modification:let_fix;
+import silver:compiler:modification:lambda_fn;
+import silver:compiler:modification:concisefunctions;
+
+{--
+ - The references to lexical locals (let bindings and pattern variables) in this tree, keyed by
+ - the local's full name (its fName). The Boolean is true iff the reference is evaluated at most
+ - once per evaluation of this tree, in the same Java scope (the same `context` and `originCtx`).
+ -
+ - The Java translation uses this to decide which local thunks it can inline or drop
+ - (see silver:compiler:modification:let_fix:java, LocalStrictness.sv).
+ -
+ - References below these barriers are marked false:
+ -  - lambda bodies, since NodeFactory.invoke may run many times, and rebinds originCtx;
+ -  - inherited attribute values in `decorate ... with`, which become common.Lazy objects that
+ -    rebind context and originCtx;
+ -  - the notes of attachNote, which are pasted into every origin context under them.
+ -
+ - A forwarding production that overrides `translation` must emit each of its children at most
+ - once, and under no Java construct that its forward lacks. The translation checks this
+ - attribute against the Java it emits, and keeps a local's thunk if they disagree.
+ -}
+monoid attribute lexicalLocalUses :: [(String, Boolean)];
+
+attribute lexicalLocalUses occurs on
+  Expr, ExprInhs, ExprInh, Exprs, AppExprs, AppExpr, AnnoAppExprs, AnnoExpr,
+  AssignExpr, PrimPatterns, PrimPattern;
+
+flowtype lexicalLocalUses {forward} on Expr;
+
+propagate lexicalLocalUses
+  on Expr, ExprInhs, ExprInh, Exprs, AppExprs, AppExpr, AnnoAppExprs, AnnoExpr,
+     AssignExpr, PrimPatterns, PrimPattern
+  excluding lambdap, exprInh, noteAttachment;
+
+fun markUnsafeUses [(String, Boolean)] ::= us::[(String, Boolean)] =
+  map(\ u::(String, Boolean) -> (fst(u), false), us);
+
+aspect production lambdap
+top::Expr ::= params::LambdaRHS e::Expr
+{
+  top.lexicalLocalUses := markUnsafeUses(e.lexicalLocalUses);
+}
+
+aspect production exprInh
+top::ExprInh ::= lhs::ExprLHSExpr '=' e::Expr ';'
+{
+  top.lexicalLocalUses := markUnsafeUses(e.lexicalLocalUses);
+}
+
+aspect production noteAttachment
+top::Expr ::= 'attachNote' note::Expr 'on' e::Expr 'end'
+{
+  top.lexicalLocalUses := markUnsafeUses(note.lexicalLocalUses) ++ e.lexicalLocalUses;
+}
+
+aspect production lexicalLocalReference
+top::Expr ::= @q::QName  _ _ _
+{
+  top.lexicalLocalUses <- [(q.lookupValue.fullName, true)];
+}
