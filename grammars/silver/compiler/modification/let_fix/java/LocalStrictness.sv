@@ -38,8 +38,14 @@ attribute localBindings occurs on AssignExpr;
 propagate localBindings on AssignExpr;
 
 {--
- - The longest right-hand side we'll inline, in characters. This moves code from the thunk's
- - eval() method into the method that used it, so it bounds how much bigger that can get.
+ - The most Java, in characters, that a scope may have after we inline a local into it.
+ - Inlining moves a right-hand side from its thunk's eval() method into the method that uses the
+ - local, and all of a scope's Java that isn't in a nested class (e.g. another thunk) ends up in
+ - one method, along with the lets hoisted into the scope (see hoistedTranslation). So this bounds
+ - how much inlining can add to a method through one scope, and keeps a chain of lets, each used
+ - once, from adding up to a method that's too big for javac (64KB of bytecode) or the JIT.
+ - It doesn't bound what several scopes add to one method, e.g. the arms of one match, or lets in
+ - the operands of one `+`: each of those can add up to this much.
  -}
 global localInlineMaxChars :: Integer = 8000;
 
@@ -93,12 +99,13 @@ function emitLocalBinding
     if strictRefs == 1 then s"((${ty})(${rhs}))" else wrapThunkText(rhs, ty);
   local inline :: ([LocalBinding], (String, String)) =
     (fst(acc), (substitute(target, replacement, stmts), substitute(target, replacement, expr)));
+  local fits :: Boolean = length(stmts) + length(expr) + length(rhs) <= localInlineMaxChars;
 
   return
     if null(analyzed) then (if refs == 0 then drop else keep)
     -- Used more than once, or under a barrier.
     else if analyzed != [true] then keep
     else if refs == 0 then drop
-    else if inlineOk && refs == 1 && length(rhs) <= localInlineMaxChars then inline
+    else if inlineOk && refs == 1 && fits then inline
     else keep;
 }
