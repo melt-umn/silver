@@ -37,8 +37,19 @@ SVJVM_FLAGS=${SVJVM_FLAGS:-"-Xmx5000M -Xss20M"}
 # times, so Silver and javac (in ant) use the parallel GC instead of the
 # default, G1, unless their flags (or the environment) already choose a GC:
 # the JVM won't start with two.
+#
+# The exception is the modular well-definedness analysis (--mwda), which keeps
+# much more of the heap live than building does. The parallel GC copes badly
+# with that: checking Silver's compiler with it took 2.2x the CPU time and 20%
+# longer, in ~55 full GCs.
+mwda=
+for arg in "$@"; do
+  if [ "$arg" = --mwda ]; then
+    mwda=1
+  fi
+done
 with_parallel_gc() {
-  if [[ " $1 ${JAVA_TOOL_OPTIONS:-} ${_JAVA_OPTIONS:-} " =~ \ -XX:[+-]Use[A-Za-z0-9]+GC\  ]]; then
+  if [ -n "$mwda" ] || [[ " $1 ${JAVA_TOOL_OPTIONS:-} ${_JAVA_OPTIONS:-} " =~ \ -XX:[+-]Use[A-Za-z0-9]+GC\  ]]; then
     echo "$1"
   else
     echo "${1:+$1 }-XX:+UseParallelGC"
