@@ -22,7 +22,7 @@ public final class ${className} {
 		final common.DecoratedNode context = common.TopNode.singleton;
 		try {
 			//${e.unparse}
-			return ${e.translation};
+			${returnStmt(e.hoistedTranslation, e.translation, \ x::String -> x)}
 		} catch(Throwable t) {
 			throw new common.exceptions.TraceException("Error while evaluating function ${namedSig.fullName}", t);
 		}

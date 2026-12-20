@@ -58,10 +58,14 @@ top::AGDcl ::= 'function' id::Name ns::FunctionSignature body::ProductionBody
   local argsAccess :: String =
     implode(", ", map(\ c::Context -> decorate c with {boundVariables = namedSig.freeVariables;}.contextRefElem, namedSig.contexts) ++ map((.childRefElem), namedSig.inputElements));
 
+  local returnTrans :: String =
+    returnStmt(head(body.returnExpr).hoistedTranslation, head(body.returnExpr).translation,
+      \ x::String -> s"(${namedSig.outputElement.typerep.transType})(${x})");
+
   local funBody :: String =
 s"""			final common.DecoratedNode context = new P${id.name}(${argsAccess}).decorate(originCtx);
 			//${head(body.returnExpr).unparse}
-			return (${namedSig.outputElement.typerep.transType})(${head(body.returnExpr).translation});
+			${returnTrans}
 """;
 
   top.genFiles :=

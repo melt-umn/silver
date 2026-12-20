@@ -25,7 +25,7 @@ top::Expr ::= params::LambdaRHS e::Expr
 s"""(new common.NodeFactory<${top.finalType.outputType.transType}>() {
 				@Override
 				public final ${top.finalType.outputType.transType} invoke(final common.OriginContext originCtx, final Object[] lambda_${toString(params.givenLambdaId)}_args, final Object[] namedArgs) {
-					return ${e.translation};
+					${returnStmt(e.hoistedTranslation, e.translation, \ x::String -> x)}
 				}
 
 				@Override

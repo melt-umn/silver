@@ -65,6 +65,13 @@ top::Expr ::=
 fun scopeBody (String, String) ::= hoisted::Maybe<(String, String)>  trans::String =
   fromMaybe(("", trans), hoisted);
 
+{--
+ - `return wrap(e);`, for an expression e with the given hoistedTranslation and translation,
+ - with any statements e needs before it.
+ -}
+fun returnStmt String ::= hoisted::Maybe<(String, String)>  trans::String  wrap::(String ::= String) =
+  fst(scopeBody(hoisted, trans)) ++ "return " ++ wrap(snd(scopeBody(hoisted, trans))) ++ ";";
+
 aspect production errorExpr
 top::Expr ::= msg::[Message]
 {
@@ -886,5 +893,5 @@ String ::= e::Decorated Expr
     | [] -> ""
     end ++ loc.filename;
   local sourceLocationTrans::String = s"new silver.core.Ploc(new common.StringCatter(\"${fileName}\"), ${toString(loc.line)}, ${toString(loc.column)}, ${toString(loc.endLine)}, ${toString(loc.endColumn)}, ${toString(loc.index)}, ${toString(loc.endIndex)})";
-  return s"new common.Lazy() { public final Object eval(final common.DecoratedNode context) { ${swizzleOrigins} return ${e.translation}; } public final silver.core.NLocation getSourceLocation() { return ${sourceLocationTrans}; } }";
+  return s"new common.Lazy() { public final Object eval(final common.DecoratedNode context) { ${swizzleOrigins} ${returnStmt(e.hoistedTranslation, e.translation, \ x::String -> x)} } public final silver.core.NLocation getSourceLocation() { return ${sourceLocationTrans}; } }";
 }

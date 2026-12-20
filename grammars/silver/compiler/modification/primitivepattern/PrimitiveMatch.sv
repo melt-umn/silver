@@ -144,7 +144,7 @@ top::Expr ::= e::Expr t::TypeExpr pr::PrimPatterns f::Expr
           s"final ${scrutineeTransType} ${ -- ditto
             if scrutineeFinalType.isData then "scrutineeNode" else "scrutinee"} = scrutineeIter; " ++
           pr.translation) ++
-        "return " ++ f.translation ++ ";" ++ 
+        returnStmt(f.hoistedTranslation, f.translation, \ x::String -> x) ++ 
     "}}.eval(context, (" ++ scrutineeTransType ++")" ++ e.translation ++ ")";
 
   top.lazyTranslation = wrapThunk(top.translation, top.frame.lazyApplication); 
@@ -432,8 +432,9 @@ top::PrimPattern ::= i::Int_t '->' e::Expr
 
   e.isRoot = false;
 
-  top.translation = "if(scrutinee == " ++ i.lexeme ++ ") { return (" ++ performSubstitution(top.returnType, top.finalSubst).transType ++ ")" ++
-                         e.translation ++ "; }";
+  top.translation = "if(scrutinee == " ++ i.lexeme ++ ") { " ++
+    returnStmt(e.hoistedTranslation, e.translation,
+      \ x::String -> "(" ++ performSubstitution(top.returnType, top.finalSubst).transType ++ ")" ++ x) ++ " }";
 }
 abstract production floatPattern
 top::PrimPattern ::= f::Float_t '->' e::Expr
@@ -457,8 +458,9 @@ top::PrimPattern ::= f::Float_t '->' e::Expr
 
   e.isRoot = false;
 
-  top.translation = "if(scrutinee == " ++ f.lexeme ++ ") { return (" ++ performSubstitution(top.returnType, top.finalSubst).transType ++ ")" ++
-                         e.translation ++ "; }";
+  top.translation = "if(scrutinee == " ++ f.lexeme ++ ") { " ++
+    returnStmt(e.hoistedTranslation, e.translation,
+      \ x::String -> "(" ++ performSubstitution(top.returnType, top.finalSubst).transType ++ ")" ++ x) ++ " }";
 }
 abstract production stringPattern
 top::PrimPattern ::= i::String_t '->' e::Expr
@@ -482,8 +484,9 @@ top::PrimPattern ::= i::String_t '->' e::Expr
 
   e.isRoot = false;
 
-  top.translation = "if(scrutinee.equals(" ++ i.lexeme ++ ")) { return (" ++ performSubstitution(top.returnType, top.finalSubst).transType ++ ")" ++
-                         e.translation ++ "; }";
+  top.translation = "if(scrutinee.equals(" ++ i.lexeme ++ ")) { " ++
+    returnStmt(e.hoistedTranslation, e.translation,
+      \ x::String -> "(" ++ performSubstitution(top.returnType, top.finalSubst).transType ++ ")" ++ x) ++ " }";
 }
 abstract production booleanPattern
 top::PrimPattern ::= i::String '->' e::Expr
@@ -507,8 +510,9 @@ top::PrimPattern ::= i::String '->' e::Expr
 
   e.isRoot = false;
 
-  top.translation = "if(scrutinee == " ++ i ++ ") { return (" ++ performSubstitution(top.returnType, top.finalSubst).transType ++ ")" ++
-                         e.translation ++ "; }";
+  top.translation = "if(scrutinee == " ++ i ++ ") { " ++
+    returnStmt(e.hoistedTranslation, e.translation,
+      \ x::String -> "(" ++ performSubstitution(top.returnType, top.finalSubst).transType ++ ")" ++ x) ++ " }";
 }
 abstract production nilPattern
 top::PrimPattern ::= e::Expr
@@ -532,8 +536,9 @@ top::PrimPattern ::= e::Expr
 
   e.isRoot = false;
 
-  top.translation = "if(scrutinee.nil()) { return (" ++ performSubstitution(top.returnType, top.finalSubst).transType ++ ")" ++
-                         e.translation ++ "; }";
+  top.translation = "if(scrutinee.nil()) { " ++
+    returnStmt(e.hoistedTranslation, e.translation,
+      \ x::String -> "(" ++ performSubstitution(top.returnType, top.finalSubst).transType ++ ")" ++ x) ++ " }";
 }
 abstract production conslstPattern
 top::PrimPattern ::= h::Name t::Name e::Expr
