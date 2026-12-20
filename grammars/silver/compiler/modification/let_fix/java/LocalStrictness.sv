@@ -31,8 +31,8 @@ import silver:compiler:translation:java:core;
  - thunk, which is always correct. This catches a template that emits a child twice, but not one
  - that wraps a child in a barrier the analysis doesn't know about.
  -
- - Dropping closures and inlining move Java into other methods, so we bound how much: see
- - localInlineMaxChars.
+ - Dropping closures and inlining move Java into other methods, and can nest anonymous classes
+ - more deeply, so we bound both: see localInlineMaxChars and localInlineMaxDepth.
  -}
 
 {--
@@ -72,6 +72,26 @@ propagate localBindings on AssignExpr;
  - up to this much.
  -}
 global localInlineMaxChars :: Integer = 8000;
+
+{--
+ - The deepest, in braces, that a local's use may be in its scope's Java, for us to inline it.
+ - Inlining moves the local's right-hand side from its own thunk to where it's used, which can be
+ - inside other anonymous classes (e.g. the thunks of lazy arguments), and so can nest the
+ - anonymous classes in the right-hand side more deeply. javac names a nested anonymous class
+ - after the classes around it (Outer$1$1$2), and its class file must fit in a file name (often
+ - 255 bytes), so deep nesting can stop javac from writing it.
+ - Every anonymous class in a scope's Java opens at least two braces (its body and its method's),
+ - so this keeps inlining from moving a right-hand side more than half this many classes deeper
+ - than its own thunk was. That can still add up if a right-hand side that's inlined has its own
+ - lets that were inlined. (We count braces in string literals too, so this is only a heuristic;
+ - it doesn't matter for correctness.)
+ -}
+global localInlineMaxDepth :: Integer = 16;
+
+{-- How deeply `s` (a prefix of some Java) leaves us nested in braces. -}
+fun braceDepth Integer ::= s::String =
+  -- The number of {'s less the number of }'s.
+  length(substitute("}", "", s)) - length(substitute("{", "", s));
 
 {-- How many times `needle` occurs in `hay`: 0, 1, or 2 (meaning two or more). -}
 fun occurrencesIn Integer ::= needle::String  hay::String =
@@ -114,6 +134,12 @@ function emitLocalBinding
   local strictRef :: String = name ++ ".eval()";
   local refs :: Integer = occurrencesIn(name, stmts) + occurrencesIn(name, expr);
   local strictRefs :: Integer = occurrencesIn(strictRef, stmts) + occurrencesIn(strictRef, expr);
+  -- How deep the local's one use is nested in braces in the body (see localInlineMaxDepth).
+  -- The statements are whole statements, so they leave the expression unnested.
+  local useDepth :: Integer =
+    let i::Integer = indexOf(name, stmts)
+    in braceDepth(if i != -1 then substring(0, i, stmts) else substring(0, indexOf(name, expr), expr))
+    end;
 
   local keep :: ([LocalBinding], (String, String)) = (b :: fst(acc), snd(acc));
   local drop :: ([LocalBinding], (String, String)) = acc;
@@ -132,6 +158,6 @@ function emitLocalBinding
     -- Used more than once, or under a barrier (or the Java refers to it, and the analysis doesn't
     -- know why).
     else if analyzed != [true] then keep
-    else if inlineOk && refs == 1 && fits then inline
+    else if inlineOk && refs == 1 && fits && useDepth <= localInlineMaxDepth then inline
     else keep;
 }
