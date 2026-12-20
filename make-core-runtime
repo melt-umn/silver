@@ -3,9 +3,9 @@
 set -euo pipefail
 
 export SILVER_HOME=$PWD
-JVM_ARGS=(-Xss20M -Xmx1G -jar ../jars/silver.compiler.composed.Default.jar --no-stdlib "$@")
+JVM_ARGS=(-Xss20M -XX:+UseParallelGC -Xmx1G -jar ../jars/silver.compiler.composed.Default.jar --no-stdlib "$@")
 export GRAMMAR_PATH="../grammars"
-export ANT_OPTS=-Xss10M
+export ANT_OPTS="-Xss10M -XX:+UseParallelGC"
 
 mkdir -p build
 cd build

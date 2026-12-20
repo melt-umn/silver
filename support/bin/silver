@@ -33,6 +33,21 @@ fi
 # Set flags if not overriden in environment
 SVJVM_FLAGS=${SVJVM_FLAGS:-"-Xmx5000M -Xss20M"}
 
+# Building is a batch job, which cares about throughput rather than pause
+# times, so Silver and javac (in ant) use the parallel GC instead of the
+# default, G1, unless their flags (or the environment) already choose a GC:
+# the JVM won't start with two.
+with_parallel_gc() {
+  if [[ " $1 ${JAVA_TOOL_OPTIONS:-} ${_JAVA_OPTIONS:-} " =~ \ -XX:[+-]Use[A-Za-z0-9]+GC\  ]]; then
+    echo "$1"
+  else
+    echo "${1:+$1 }-XX:+UseParallelGC"
+  fi
+}
+SVJVM_FLAGS=$(with_parallel_gc "$SVJVM_FLAGS")
+ANT_OPTS=$(with_parallel_gc "${ANT_OPTS:-}")
+export ANT_OPTS
+
 # Save the command line arguments to pass to Silver
 SV_ARGS=("$@")
 

@@ -9,7 +9,9 @@
 ##export GRAMMAR_PATH="../../../../../../grammars"
 export  SILVER_HOME="../../../.."
 
-java -Xss8M -Xmx1000M -jar $SILVER_HOME/jars/silver.compiler.composed.Default.jar \
+export ANT_OPTS=${ANT_OPTS:-"-XX:+UseParallelGC"}
+
+java -Xss8M -Xmx1000M -XX:+UseParallelGC -jar $SILVER_HOME/jars/silver.compiler.composed.Default.jar \
      -I "$SILVER_HOME/grammars" $@ \
      silver:testing:bin \
      && ant
