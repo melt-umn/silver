@@ -26,24 +26,24 @@ top::Expr ::= la::AssignExpr  e::Expr
   local result :: String = snd(snd(scope));
   -- Whether decls is empty. (Not `decls == ""`, which would flatten decls.)
   local noDecls :: Boolean = null(fst(scope)) && !e.hoistedTranslation.isJust;
+  -- Whether our Java may leave our closure, for the method around it: see localInlineMaxChars.
+  local small :: Boolean = length(decls) + length(result) <= localInlineMaxChars;
   -- This has the same Java type as closureExpr.eval().
   local resultExpr :: String = s"((${ty})(${result}))";
 
   -- We need to declare locals, so we have no choice but to create a thunk object so we can declare these things.
-  local closureExpr :: String =
-    s"new common.Thunk<${ty}>(new common.Thunk.Evaluable<${ty}>() { public final ${ty} eval() { ${decls} return ${result}; } })";
-    --TODO: java lambdas are bugged
-    --s"new common.Thunk<${ty}>(() -> { ${decls} return ${result};\n})";
+  local closureExpr :: String = wrapThunkStmtsText(decls, result, ty);
 
-  top.translation = if noDecls then resultExpr else s"${closureExpr}.eval()";
+  top.translation = if noDecls && small then resultExpr else s"${closureExpr}.eval()";
 
+  -- A new thunk of our result has a method of its own, however big it is.
   top.lazyTranslation =
     if !top.frame.lazyApplication then top.translation
     else if noDecls then wrapThunkText(result, ty)
     else closureExpr;
 
   -- In return position, our locals can be declared before the return, without a closure.
-  top.hoistedTranslation = if noDecls then nothing() else just((decls, resultExpr));
+  top.hoistedTranslation = if noDecls || !small then nothing() else just((decls, resultExpr));
 
   propagate initTransDecSites;
 }

@@ -43,7 +43,9 @@ synthesized attribute generalizedTranslation :: String occurs on Expr;
  - The translation of this expression in return position (`return e;`), as the Java statements
  - to emit before the `return`, and the expression to return; or nothing() if there are no such
  - statements, in which case this is just `translation`.
- - A let needs a closure to declare its locals in an expression, but not before a return.
+ - A let needs a closure to declare its locals in an expression, but not before a return. (It
+ - keeps its closure anyway if that's big: see localInlineMaxChars in
+ - silver:compiler:modification:let_fix:java.)
  - A forwarding production gets this from its forward, so one that overrides `translation`, and
  - whose forward may be a let, must override this too (e.g. with nothing()).
  -}
@@ -876,6 +878,9 @@ fun wrapThunkText String ::= exp::String  ty::String =
   s"new common.Thunk<${ty}>(new common.Thunk.Evaluable<${ty}>() { public final ${ty} eval() { return ${exp}; } })";
   --TODO: java lambdas are bugged
   --return s"new common.Thunk<${ty}>(() -> ${exp})";
+{-- Like wrapThunkText, but the thunk runs the Java statements `stmts` (e.g. declarations) first. -}
+fun wrapThunkStmtsText String ::= stmts::String  exp::String  ty::String =
+  s"new common.Thunk<${ty}>(new common.Thunk.Evaluable<${ty}>() { public final ${ty} eval() { ${stmts} return ${exp}; } })";
 function wrapLazy
 String ::= e::Decorated Expr
 {

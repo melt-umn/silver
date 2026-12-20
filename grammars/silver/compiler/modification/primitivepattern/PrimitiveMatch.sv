@@ -16,7 +16,7 @@ import silver:compiler:extension:patternmatching only Arrow_kwd, Vbar_kwd; -- TO
 import silver:compiler:translation:java:core;
 import silver:compiler:translation:java:type;
 
-import silver:compiler:modification:let_fix only lexicalLocalDef, LocalBinding, localBinding, localBindings, renderLocalBinding, bindScope;
+import silver:compiler:modification:let_fix only lexicalLocalDef, LocalBinding, localBinding, localBindings, renderLocalBinding, bindScope, localInlineMaxChars;
 
 import silver:compiler:modification:list; -- Oh no, this is a hack! TODO
 
@@ -26,12 +26,12 @@ tracked nonterminal PrimPatterns with
   config, grammarName, env, compiledGrammars, frame,
   unparse, errors, freeVars,
   downSubst, upSubst, downSubst2, upSubst2, finalSubst,
-  scrutineeType, returnType, translation, initTransDecSites, originRules;
+  scrutineeType, returnType, armTranslations, initTransDecSites, originRules;
 tracked nonterminal PrimPattern with 
   config, grammarName, env, compiledGrammars, frame,
   unparse, errors, freeVars,
   downSubst, upSubst, downSubst2, upSubst2, finalSubst,
-  scrutineeType, returnType, translation, initTransDecSites, originRules;
+  scrutineeType, returnType, armTranslation, initTransDecSites, originRules;
 flowtype PrimPattern = decorate {
   env, config, compiledGrammars, grammarName, frame, originRules, finalSubst, downSubst,
   flowEnv, decSiteVertexInfo, appDecSiteVertexInfo, alwaysDecorated, scrutineeVertexType,
@@ -40,6 +40,39 @@ flowtype PrimPattern = decorate {
 
 inherited attribute scrutineeType :: Type;
 inherited attribute returnType :: Type;
+
+{--
+ - The Java for an arm of a match, `if(test) { decls stmts return (ty)e; }`, in parts, so that
+ - matchPrimitiveReal can give the arm's value a method of its own.
+ -
+ - @param test  The arm's condition
+ - @param decls  What the arm declares before its value, e.g. its pattern variables
+ - @param body  The arm's value: the statements to run before it, and the expression to return
+ - @param ty  The Java type of the match's value
+ -}
+data ArmTranslation = armTrans test::String  decls::String  body::(String, String)  ty::String;
+
+synthesized attribute armTranslation :: ArmTranslation;
+synthesized attribute armTranslations :: [ArmTranslation];
+
+{-- How much Java an arm's value puts in the match's eval method. -}
+fun armValueLength Integer ::= a::ArmTranslation =
+  case a of armTrans(_, _, (stmts, e), _) -> length(stmts) + length(e) end;
+
+{--
+ - The Java for an arm.
+ -
+ - @param ownMethod  Whether to put the arm's value in a closure, so it has a method of its own
+ -}
+fun renderArm String ::= ownMethod::Boolean  a::ArmTranslation =
+  case a of
+  | armTrans(test, decls, (stmts, e), ty) ->
+    s"if(${test}) { ${decls}" ++
+    (if ownMethod
+     then "return (" ++ ty ++ ")" ++ wrapThunkStmtsText(stmts, "(" ++ ty ++ ")(" ++ e ++ ")", ty) ++ ".eval();"
+     else s"${stmts} return (${ty})${e};") ++
+    " }"
+  end;
 
 propagate
   config, grammarName, compiledGrammars, frame, errors, downSubst2, upSubst2,
@@ -127,6 +160,20 @@ top::Expr ::= e::Expr t::TypeExpr pr::PrimPatterns f::Expr
   -- type 'a' which is Object, which doesn't have .childAsIs for 'x'.)
   local scrutineeFinalType :: Type = performSubstitution(^scrutineeType, top.finalSubst);
   local scrutineeTransType :: String = scrutineeFinalType.transType;
+
+  -- Our arms' values are in our eval method, with the lets hoisted out of them. If they add up to
+  -- too much, each one that's more than its share gets a method of its own, so that the rest add
+  -- up to at most localInlineMaxChars. (See it in silver:compiler:modification:let_fix:java.)
+  local arms :: [ArmTranslation] = pr.armTranslations;
+  local armLengths :: [Integer] = map(armValueLength, arms);
+  local armsTooLong :: Boolean =
+    foldr(\ n::Integer total::Integer -> n + total, 0, armLengths) > localInlineMaxChars;
+  local armShare :: Integer = localInlineMaxChars / length(arms);
+  local armsTrans :: String =
+    implode("\nelse ",
+      zipWith(
+        \ a::ArmTranslation n::Integer -> renderArm(armsTooLong && n > armShare, a),
+        arms, armLengths));
   
   top.translation = 
     "new common.PatternLazy<" ++ scrutineeTransType ++ ", " ++ resultTransType ++ ">() { " ++
@@ -136,14 +183,14 @@ top::Expr ::= e::Expr t::TypeExpr pr::PrimPatterns f::Expr
           "while(true) {" ++
            "final " ++ scrutineeTransType ++ " scrutinee = scrutineeIter; " ++ -- our Lazy needs a final variable
            "final common.Node scrutineeNode = scrutinee.getNode(); " ++
-            pr.translation ++
+            armsTrans ++
            "if(!scrutineeIter.getNode().hasForward()) break;" ++ 
            "scrutineeIter = scrutineeIter.forward();" ++
           "}"
          else
           s"final ${scrutineeTransType} ${ -- ditto
             if scrutineeFinalType.isData then "scrutineeNode" else "scrutinee"} = scrutineeIter; " ++
-          pr.translation) ++
+          armsTrans) ++
         returnStmt(f.hoistedTranslation, f.translation, \ x::String -> x) ++ 
     "}}.eval(context, (" ++ scrutineeTransType ++")" ++ e.translation ++ ")";
 
@@ -158,7 +205,7 @@ top::PrimPatterns ::= p::PrimPattern
 {
   top.unparse = p.unparse;
   
-  top.translation = p.translation;
+  top.armTranslations = [p.armTranslation];
   
   propagate downSubst, upSubst;
 }
@@ -167,7 +214,7 @@ top::PrimPatterns ::= p::PrimPattern '|' ps::PrimPatterns
 {
   top.unparse = p.unparse ++ " | " ++ ps.unparse;
   
-  top.translation = p.translation ++ "\nelse " ++ ps.translation;
+  top.armTranslations = p.armTranslation :: ps.armTranslations;
 
   propagate downSubst, upSubst;
 }
@@ -297,10 +344,13 @@ top::PrimPattern ::= @qn::QName  @ns::VarBinders  @e::Expr
   -- variables, since their Java refers to this match's scrutinee.
   local arm :: ([LocalBinding], (String, String)) =
     bindScope(false, e.lexicalLocalUses, ns.localBindings, scopeBody(e.hoistedTranslation, e.translation));
-  top.translation = "if(scrutineeNode instanceof " ++ makeProdName(qn.lookupValue.fullName) ++ ") { " ++
-    (if null(prod_contexts) then "" else s"final ${makeProdName(qn.lookupValue.fullName)} ${scrutineeName} = (${makeProdName(qn.lookupValue.fullName)})scrutineeNode; ") ++
-    implode("", map(renderLocalBinding, fst(arm))) ++ fst(snd(arm)) ++
-    " return (" ++ performSubstitution(top.returnType, top.finalSubst).transType ++ ")" ++ snd(snd(arm)) ++ "; }";
+  top.armTranslation =
+    armTrans(
+      "scrutineeNode instanceof " ++ makeProdName(qn.lookupValue.fullName),
+      (if null(prod_contexts) then "" else s"final ${makeProdName(qn.lookupValue.fullName)} ${scrutineeName} = (${makeProdName(qn.lookupValue.fullName)})scrutineeNode; ") ++
+        implode("", map(renderLocalBinding, fst(arm))),
+      snd(arm),
+      performSubstitution(top.returnType, top.finalSubst).transType);
 }
 
 abstract production prodPatternGadt implements ProdPattern
@@ -401,10 +451,13 @@ top::PrimPattern ::= @qn::QName  @ns::VarBinders  @e::Expr
   -- variables, since their Java refers to this match's scrutinee.
   local arm :: ([LocalBinding], (String, String)) =
     bindScope(false, e.lexicalLocalUses, ns.localBindings, scopeBody(e.hoistedTranslation, e.translation));
-  top.translation = "if(scrutineeNode instanceof " ++ makeProdName(qn.lookupValue.fullName) ++ ") { " ++
-    (if null(prod_contexts) then "" else s"final ${makeProdName(qn.lookupValue.fullName)} ${scrutineeName} = (${makeProdName(qn.lookupValue.fullName)})scrutineeNode; ") ++
-    implode("", map(renderLocalBinding, fst(arm))) ++ fst(snd(arm)) ++
-    " return (" ++ performSubstitution(top.returnType, top.finalSubst).transType ++ ")" ++ snd(snd(arm)) ++ "; }";
+  top.armTranslation =
+    armTrans(
+      "scrutineeNode instanceof " ++ makeProdName(qn.lookupValue.fullName),
+      (if null(prod_contexts) then "" else s"final ${makeProdName(qn.lookupValue.fullName)} ${scrutineeName} = (${makeProdName(qn.lookupValue.fullName)})scrutineeNode; ") ++
+        implode("", map(renderLocalBinding, fst(arm))),
+      snd(arm),
+      performSubstitution(top.returnType, top.finalSubst).transType);
 }
 
 -- TODO: We currently provide the below for ease of translation from complex case exprs, but
@@ -432,9 +485,9 @@ top::PrimPattern ::= i::Int_t '->' e::Expr
 
   e.isRoot = false;
 
-  top.translation = "if(scrutinee == " ++ i.lexeme ++ ") { " ++
-    returnStmt(e.hoistedTranslation, e.translation,
-      \ x::String -> "(" ++ performSubstitution(top.returnType, top.finalSubst).transType ++ ")" ++ x) ++ " }";
+  top.armTranslation =
+    armTrans("scrutinee == " ++ i.lexeme, "", scopeBody(e.hoistedTranslation, e.translation),
+      performSubstitution(top.returnType, top.finalSubst).transType);
 }
 abstract production floatPattern
 top::PrimPattern ::= f::Float_t '->' e::Expr
@@ -458,9 +511,9 @@ top::PrimPattern ::= f::Float_t '->' e::Expr
 
   e.isRoot = false;
 
-  top.translation = "if(scrutinee == " ++ f.lexeme ++ ") { " ++
-    returnStmt(e.hoistedTranslation, e.translation,
-      \ x::String -> "(" ++ performSubstitution(top.returnType, top.finalSubst).transType ++ ")" ++ x) ++ " }";
+  top.armTranslation =
+    armTrans("scrutinee == " ++ f.lexeme, "", scopeBody(e.hoistedTranslation, e.translation),
+      performSubstitution(top.returnType, top.finalSubst).transType);
 }
 abstract production stringPattern
 top::PrimPattern ::= i::String_t '->' e::Expr
@@ -484,9 +537,9 @@ top::PrimPattern ::= i::String_t '->' e::Expr
 
   e.isRoot = false;
 
-  top.translation = "if(scrutinee.equals(" ++ i.lexeme ++ ")) { " ++
-    returnStmt(e.hoistedTranslation, e.translation,
-      \ x::String -> "(" ++ performSubstitution(top.returnType, top.finalSubst).transType ++ ")" ++ x) ++ " }";
+  top.armTranslation =
+    armTrans("scrutinee.equals(" ++ i.lexeme ++ ")", "", scopeBody(e.hoistedTranslation, e.translation),
+      performSubstitution(top.returnType, top.finalSubst).transType);
 }
 abstract production booleanPattern
 top::PrimPattern ::= i::String '->' e::Expr
@@ -510,9 +563,9 @@ top::PrimPattern ::= i::String '->' e::Expr
 
   e.isRoot = false;
 
-  top.translation = "if(scrutinee == " ++ i ++ ") { " ++
-    returnStmt(e.hoistedTranslation, e.translation,
-      \ x::String -> "(" ++ performSubstitution(top.returnType, top.finalSubst).transType ++ ")" ++ x) ++ " }";
+  top.armTranslation =
+    armTrans("scrutinee == " ++ i, "", scopeBody(e.hoistedTranslation, e.translation),
+      performSubstitution(top.returnType, top.finalSubst).transType);
 }
 abstract production nilPattern
 top::PrimPattern ::= e::Expr
@@ -536,9 +589,9 @@ top::PrimPattern ::= e::Expr
 
   e.isRoot = false;
 
-  top.translation = "if(scrutinee.nil()) { " ++
-    returnStmt(e.hoistedTranslation, e.translation,
-      \ x::String -> "(" ++ performSubstitution(top.returnType, top.finalSubst).transType ++ ")" ++ x) ++ " }";
+  top.armTranslation =
+    armTrans("scrutinee.nil()", "", scopeBody(e.hoistedTranslation, e.translation),
+      performSubstitution(top.returnType, top.finalSubst).transType);
 }
 abstract production conslstPattern
 top::PrimPattern ::= h::Name t::Name e::Expr
@@ -582,10 +635,9 @@ top::PrimPattern ::= h::Name t::Name e::Expr
       [localBinding(h_fName, s"(${elemTrans})scrutinee.head()", elemTrans, "@SuppressWarnings(\"unchecked\") "),
        localBinding(t_fName, s"(${listTrans})scrutinee.tail()", listTrans, "@SuppressWarnings(\"unchecked\") ")],
       scopeBody(e.hoistedTranslation, e.translation));
-  top.translation =
-    "if(!scrutineeIter.nil()) {" ++
-    implode("", map(renderLocalBinding, fst(arm))) ++ fst(snd(arm)) ++
-    "return " ++ snd(snd(arm)) ++ "; }";
+  top.armTranslation =
+    armTrans("!scrutineeIter.nil()", implode("", map(renderLocalBinding, fst(arm))), snd(arm),
+      performSubstitution(top.returnType, top.finalSubst).transType);
 }
 
 
