@@ -57,7 +57,19 @@ with_parallel_gc() {
 }
 SVJVM_FLAGS=$(with_parallel_gc "$SVJVM_FLAGS")
 ANT_OPTS=$(with_parallel_gc "${ANT_OPTS:-}")
-export ANT_OPTS
+
+# The parallel GC only frees class metadata, and JIT-compiled code on JDK 20+
+# (which has no code cache sweeper), in full GCs, which their growth would
+# otherwise keep triggering: building the compiler takes 6, about a quarter of
+# its CPU time. So raise the thresholds for those.
+# (They go first, so the flags can still override them.)
+gc_thresholds="-XX:MetaspaceSize=1g"
+java_version=$(java -version 2>&1 | sed -nE 's/.* version "([0-9]+).*/\1/p')
+if [ "${java_version:-0}" -ge 20 ]; then
+  gc_thresholds+=" -XX:SweeperThreshold=100"
+fi
+SVJVM_FLAGS="$gc_thresholds $SVJVM_FLAGS"
+export ANT_OPTS="$gc_thresholds $ANT_OPTS"
 
 # Save the command line arguments to pass to Silver
 SV_ARGS=("$@")

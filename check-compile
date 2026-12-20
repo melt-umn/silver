@@ -19,7 +19,18 @@ for arg in "$@"; do
         gc_args=()
     fi
 done
-JVM_ARGS=(-Xss30M -Xmx7G ${gc_args[@]+"${gc_args[@]}"} -jar ../jars/silver.compiler.composed.Default.jar --no-stdlib --dont-translate "$@")
+
+# The parallel GC only frees class metadata, and JIT-compiled code on JDK 20+
+# (which has no code cache sweeper), in full GCs, which their growth would
+# otherwise keep triggering: building the compiler takes 6, about a quarter of
+# its CPU time. So raise the thresholds for those.
+gc_args+=(-XX:MetaspaceSize=1g)
+java_version=$(java -version 2>&1 | sed -nE 's/.* version "([0-9]+).*/\1/p')
+if [ "${java_version:-0}" -ge 20 ]; then
+    gc_args+=(-XX:SweeperThreshold=100)
+fi
+
+JVM_ARGS=(-Xss30M -Xmx7G "${gc_args[@]}" -jar ../jars/silver.compiler.composed.Default.jar --no-stdlib --dont-translate "$@")
 export GRAMMAR_PATH="../grammars"
 
 mkdir -p build

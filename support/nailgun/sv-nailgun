@@ -61,7 +61,18 @@ function sv-serve {
     return 4
   fi
 
-  java -Xmx2G -Xms1G -Xss8M -XX:+UseParallelGC -jar "$SV_NAILGUN_JAR" $NAILGUN_PORT > /dev/null 2> /dev/null &
+  # The parallel GC only frees class metadata, and JIT-compiled code on JDK 20+
+  # (which has no code cache sweeper), in full GCs, which their growth would
+  # otherwise keep triggering: building the compiler takes 6, about a quarter of
+  # its CPU time. So raise the thresholds for those.
+  local gc_args=(-XX:+UseParallelGC -XX:MetaspaceSize=1g)
+  local java_version
+  java_version=$(java -version 2>&1 | sed -nE 's/.* version "([0-9]+).*/\1/p')
+  if [ "${java_version:-0}" -ge 20 ]; then
+    gc_args+=(-XX:SweeperThreshold=100)
+  fi
+
+  java -Xmx2G -Xms1G -Xss8M "${gc_args[@]}" -jar "$SV_NAILGUN_JAR" $NAILGUN_PORT > /dev/null 2> /dev/null &
   
   # Unfortunately no good way to determine when the server has started, afaik
   sleep 2

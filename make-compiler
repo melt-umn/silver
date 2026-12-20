@@ -9,9 +9,19 @@ silver_version=`git describe --tags`
 echo "Build version $silver_version"
 
 export SILVER_HOME=$PWD
-JVM_ARGS=(-Xss20M -XX:+UseParallelGC -Xmx7500M -jar ../jars/silver.compiler.composed.Default.jar --no-stdlib --include-jar ../jars/CopperCompiler.jar --include-jar ../jars/commonmark-0.17.1.jar --relative-jar "$@" --jar-impl-version "$silver_version")
+# The parallel GC only frees class metadata, and JIT-compiled code on JDK 20+
+# (which has no code cache sweeper), in full GCs, which their growth would
+# otherwise keep triggering: building the compiler takes 6, about a quarter of
+# its CPU time. So raise the thresholds for those.
+gc_args=(-XX:+UseParallelGC -XX:MetaspaceSize=1g)
+java_version=$(java -version 2>&1 | sed -nE 's/.* version "([0-9]+).*/\1/p')
+if [ "${java_version:-0}" -ge 20 ]; then
+    gc_args+=(-XX:SweeperThreshold=100)
+fi
+
+JVM_ARGS=(-Xss20M "${gc_args[@]}" -Xmx7500M -jar ../jars/silver.compiler.composed.Default.jar --no-stdlib --include-jar ../jars/CopperCompiler.jar --include-jar ../jars/commonmark-0.17.1.jar --relative-jar "$@" --jar-impl-version "$silver_version")
 export GRAMMAR_PATH="../grammars"
-export ANT_OPTS="-Xss10M -XX:+UseParallelGC"
+export ANT_OPTS="-Xss10M ${gc_args[*]}"
 
 mkdir -p build
 cd build
