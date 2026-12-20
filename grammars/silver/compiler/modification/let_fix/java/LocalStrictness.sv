@@ -32,7 +32,8 @@ import silver:compiler:translation:java:core;
  - that wraps a child in a barrier the analysis doesn't know about.
  -
  - Dropping closures and inlining move Java into other methods, and can nest anonymous classes
- - more deeply, so we bound both: see localInlineMaxChars and localInlineMaxDepth.
+ - more deeply, so we bound both: see localInlineMaxChars, localInPlaceMaxChars and
+ - localInlineMaxDepth.
  -}
 
 {--
@@ -59,18 +60,18 @@ propagate localBindings on AssignExpr;
  - class (e.g. another thunk) ends up in one method, so we:
  -  - only inline a local if the scope's Java, after inlining it, is at most this long. This keeps
  -    a chain of lets, each used once, from adding up to one method;
- -  - only drop a let's closure, so that its Java goes in place or before a return (see
- -    hoistedTranslation), if the part of that Java in its closure's method (its javaMethodLength)
- -    is at most this long;
+ -  - only drop the closure of a let in return position, so that its Java goes before and in the
+ -    return (see hoistedTranslation), if the part of that Java in its closure's method (its
+ -    javaMethodLength) is at most this long;
  -  - only leave the bodies of a match's arms in the match's eval method if the parts of them in
  -    that method add up to at most this long; if not, each arm's body that's longer than its
  -    share goes in a closure of its own (see matchPrimitiveReal). The case compiler gives each arm
  -    a let (of __match_fail), whose closure used to keep each arm's body in a method of its own.
  - So each of these makes a method at most about this much bigger (8000 characters of Java are a
  - few KB of bytecode), which keeps it within what javac (64KB of bytecode) and the JIT (8000
- - bytes) take, unless it was close already. It doesn't bound what several lets in the strict
- - operands of one expression add to one method (e.g. `(let ... end) + (let ... end)`, or the
- - branches of a chain of ifs): each of those can add up to this much.
+ - bytes) take, unless it was close already. A method has one return, or one per arm of a match,
+ - but it can have any number of lets elsewhere, whose Java we bound much more tightly: see
+ - localInPlaceMaxChars.
  - The last two only count the Java that would really move, and not the bodies of anonymous
  - classes in it (e.g. the thunks of lazy arguments, or the PatternLazy of a match), which are
  - methods of their own wherever they are. Keeping a closure that we didn't need to costs two
@@ -79,6 +80,21 @@ propagate localBindings on AssignExpr;
  - are matches, and the type checker composes substitutions as deep as a long expression.
  -}
 global localInlineMaxChars :: Integer = 8000;
+
+{--
+ - The most Java, in characters, that a let that isn't in return position may put in the method
+ - around it (as javaMethodLength counts it), rather than in a closure, once it has no locals left
+ - to declare. A method can have any number of such lets in its strict subexpressions (e.g. the
+ - branches of a chain of ifs, or the operands of `+`), each of which had a closure before local
+ - strictness, so we can only bound what each one adds to the method, not what they add up to.
+ - Such a closure costs the method about 100 characters of Java
+ - (`new common.Thunk<T>(new common.Thunk.Evaluable<T>() { ... }).eval()`), so this keeps those
+ - lets from making a method more than a few times bigger than it was: 500 characters of Java are
+ - about 150 bytes of bytecode, so it takes hundreds of these lets to make a method too big for
+ - javac, and dozens to make it too big for the JIT. Most such lets are smaller than this anyway
+ - (e.g. a case whose scrutinee and failure are inlined is mostly its match's PatternLazy).
+ -}
+global localInPlaceMaxChars :: Integer = 500;
 
 {--
  - About how much of the Java `s` (an expression, or declarations) is in the method it's in, in

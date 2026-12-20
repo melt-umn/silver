@@ -270,3 +270,20 @@ Integer ::= n::Integer
     end;
 }
 equalityTest(lsReturnNested(2), 153, Integer, silver_tests);
+
+-- A let that isn't in return position, and has nothing left to declare once its local is
+-- inlined, only goes in place if it's small; if not (like the second one here), it keeps its
+-- closure (see localInPlaceMaxChars). Either way, it runs at the same point: the left operand of
+-- `-` first.
+function lsInPlaceOrder
+Integer ::= dummy::Integer
+{
+  return
+    (let x::Integer = genInt() in x end) -
+    (let y::Integer = genInt() in
+       y + dummy + dummy + dummy + dummy + dummy + dummy + dummy + dummy
+         + dummy + dummy + dummy + dummy + dummy + dummy + dummy + dummy
+         + dummy + dummy + dummy + dummy + dummy + dummy + dummy + dummy
+     end);
+}
+equalityTest(lsInPlaceOrder(0), -1, Integer, silver_tests);

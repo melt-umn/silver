@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+
+# Type checking a function recurses about as deep as the function has subexpressions, and each
+# function here has about as many as local_strictness_big's (see its silver-compile), which is
+# more than support/bin/silver's default -Xss20M reliably fits. Give it room (a later -Xss wins).
+
+set -eu
+export SVJVM_FLAGS="${SVJVM_FLAGS:--Xmx5000M -Xss20M} -Xss64M"
+exec ../../../support/bin/silver "$@"

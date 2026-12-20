@@ -21,20 +21,25 @@ top::Expr ::= la::AssignExpr  e::Expr
   -- into ours.
   local scope :: ([LocalBinding], (String, String)) =
     bindScope(true, e.lexicalLocalUses, la.localBindings, scopeBody(e.hoistedTranslation, e.translation));
+  -- The statements hoisted out of our body.
+  local bodyStmts :: String = fst(snd(scope));
   -- The Java locals our body needs: the bindings we keep, and those hoisted out of the body.
-  local decls :: String = implode("", map(renderLocalBinding, fst(scope))) ++ fst(snd(scope));
+  local decls :: String = implode("", map(renderLocalBinding, fst(scope))) ++ bodyStmts;
   local result :: String = snd(snd(scope));
   -- Whether decls is empty. (Not `decls == ""`, which would flatten decls.)
-  local noDecls :: Boolean = null(fst(scope)) && !e.hoistedTranslation.isJust;
-  -- Whether our Java may leave our closure, for the method around it: see localInlineMaxChars.
+  local noDecls :: Boolean = null(fst(scope)) && length(bodyStmts) == 0;
+  -- Whether our Java may leave our closure for the method around us: in return position if it's
+  -- small (see localInlineMaxChars), and anywhere else only if it has no declarations and is
+  -- much smaller (see localInPlaceMaxChars), since a method can have any number of such lets.
   local small :: Boolean = javaMethodLength(decls) + javaMethodLength(result) <= localInlineMaxChars;
+  local inPlace :: Boolean = noDecls && javaMethodLength(result) <= localInPlaceMaxChars;
   -- This has the same Java type as closureExpr.eval().
   local resultExpr :: String = s"((${ty})(${result}))";
 
   -- We need to declare locals, so we have no choice but to create a thunk object so we can declare these things.
   local closureExpr :: String = wrapThunkStmtsText(decls, result, ty);
 
-  top.translation = if noDecls && small then resultExpr else s"${closureExpr}.eval()";
+  top.translation = if inPlace then resultExpr else s"${closureExpr}.eval()";
 
   -- A new thunk of our result has a method of its own, however big it is.
   top.lazyTranslation =
@@ -43,7 +48,8 @@ top::Expr ::= la::AssignExpr  e::Expr
     else closureExpr;
 
   -- In return position, our locals can be declared before the return, without a closure.
-  top.hoistedTranslation = if noDecls || !small then nothing() else just((decls, resultExpr));
+  -- (If inPlace, this is the same as our translation.)
+  top.hoistedTranslation = if small then just((decls, resultExpr)) else nothing();
 
   propagate initTransDecSites;
 }
