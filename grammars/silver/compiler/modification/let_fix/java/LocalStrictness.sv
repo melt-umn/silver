@@ -14,9 +14,20 @@ import silver:compiler:translation:java:core;
  -    most once, in the same Java scope: `x.eval()` becomes `((T)(rhs))`, and a lazy `x` becomes
  -    a new thunk of `rhs`. Either way, `rhs` is evaluated at the same point it would have been.
  -
- - Which uses are evaluated at most once comes from the lexicalLocalUses analysis. We only drop or
- - inline a local when the analysis agrees with the Java we're about to emit; otherwise we keep
- - its thunk, which is always correct.
+ - One difference is visible to impure code: a thunk only keeps its value if its evaluation
+ - succeeds. If x's one use sits in another thunk that outlives the scope (e.g. a lazy argument of
+ - a constructor), and that thunk fails after evaluating x, then forcing it again (after catching
+ - the error, e.g. with silver:reflect's getSynthesized) evaluates `rhs` again, where x's own
+ - thunk would have kept its value. For pure code this only costs time; genInt, unsafeTrace and
+ - the like run again. Avoiding this would mean not inlining into any thunk the scope creates,
+ - which is most of the uses we inline.
+ -
+ - Which uses are evaluated at most once comes from the lexicalLocalUses analysis. That relies on
+ - an invariant of the translation (see LocalUses.sv in silver:compiler:definition:flow:env). We
+ - also count the local's occurrences in the Java we're about to emit, and only drop or inline it
+ - if the count agrees with the analysis; otherwise we keep its thunk, which is always correct.
+ - This catches a template that emits a child twice, but not one that wraps a child in a barrier
+ - the analysis doesn't know about.
  -}
 
 {--
@@ -93,7 +104,8 @@ function emitLocalBinding
 
   local keep :: ([LocalBinding], (String, String)) = (b :: fst(acc), snd(acc));
   local drop :: ([LocalBinding], (String, String)) = acc;
-  -- A strict use gets the value with the same Java type as `x.eval()`; a lazy one, a new thunk.
+  -- A strict use gets the value with the same Java type as `x.eval()` (which matters if the
+  -- consumer calls a method on it, and rhs is e.g. an int); a lazy one, a new thunk.
   local target :: String = if strictRefs == 1 then strictRef else name;
   local replacement :: String =
     if strictRefs == 1 then s"((${ty})(${rhs}))" else wrapThunkText(rhs, ty);

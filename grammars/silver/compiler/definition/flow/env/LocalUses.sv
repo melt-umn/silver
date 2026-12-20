@@ -26,9 +26,17 @@ import silver:compiler:modification:concisefunctions;
  -    rebind context and originCtx;
  -  - the notes of attachNote, which are pasted into every origin context under them.
  -
- - A forwarding production that overrides `translation` must emit each of its children at most
- - once, and under no Java construct that its forward lacks. The translation checks this
- - attribute against the Java it emits, and keeps a local's thunk if they disagree.
+ - The translation relies on this invariant: every reference to a local in the Java of an Expr
+ - is a reference this attribute lists, and sits under a barrier iff it's marked false.
+ - Productions get this attribute from their forward, so a forwarding production that overrides
+ - `translation` must emit each child at most once, and under no Java construct that its forward
+ - lacks (a lambda, a common.Lazy, a loop, or anything else that may run its child's Java more
+ - than once, or with another context or originCtx). An override that needs such a construct must
+ - also give an equation for this attribute, marking its child's references false with
+ - markUnsafeUses, as lambdap does below.
+ - The translation only partly checks this: it keeps a local's thunk when the Java mentions the
+ - local more often than this attribute lists it (e.g. a child emitted twice), but it can't tell
+ - whether a reference sits under a barrier.
  -}
 monoid attribute lexicalLocalUses :: [(String, Boolean)];
 

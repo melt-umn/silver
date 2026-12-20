@@ -119,7 +119,9 @@ Integer ::= dummy::Integer
 }
 equalityTest(lsUseInUnusedBinding(0), -1, Integer, silver_tests);
 
--- Types survive inlining: a polymorphic let, and primitive values (which Java boxes).
+-- Inlining a polymorphic let, and primitive values (which Java boxes), compiles and gives the
+-- right values. (An inlined strict use is cast to the local's Java type, so it has the type of
+-- `x.eval()`; today's templates cast every such use again, so these don't depend on that cast.)
 fun lsId a ::= x::a = let y::a = x in y end;
 equalityTest(lsId(3), 3, Integer, silver_tests);
 equalityTest(lsId("abc"), "abc", String, silver_tests);

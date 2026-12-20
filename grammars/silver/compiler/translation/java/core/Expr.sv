@@ -44,6 +44,8 @@ synthesized attribute generalizedTranslation :: String occurs on Expr;
  - to emit before the `return`, and the expression to return; or nothing() if there are no such
  - statements, in which case this is just `translation`.
  - A let needs a closure to declare its locals in an expression, but not before a return.
+ - A forwarding production gets this from its forward, so one that overrides `translation`, and
+ - whose forward may be a let, must override this too (e.g. with nothing()).
  -}
 synthesized attribute hoistedTranslation :: Maybe<(String, String)> occurs on Expr;
 
