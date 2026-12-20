@@ -96,8 +96,9 @@ function emitLocalBinding
 
   return
     if null(analyzed) then (if refs == 0 then drop else keep)
-    else if !inlineOk || analyzed != [true] then keep
+    -- Used more than once, or under a barrier.
+    else if analyzed != [true] then keep
     else if refs == 0 then drop
-    else if refs == 1 && length(rhs) <= localInlineMaxChars then inline
+    else if inlineOk && refs == 1 && length(rhs) <= localInlineMaxChars then inline
     else keep;
 }

@@ -14,6 +14,8 @@ import silver:compiler:modification:concisefunctions;
  - The references to lexical locals (let bindings and pattern variables) in this tree, keyed by
  - the local's full name (its fName). The Boolean is true iff the reference is evaluated at most
  - once per evaluation of this tree, in the same Java scope (the same `context` and `originCtx`).
+ - References in the right-hand side of a let binding that the let's body never uses aren't
+ - included, since the translation drops that binding.
  -
  - The Java translation uses this to decide which local thunks it can inline or drop
  - (see silver:compiler:modification:let_fix:java, LocalStrictness.sv).
@@ -32,14 +34,19 @@ monoid attribute lexicalLocalUses :: [(String, Boolean)];
 
 attribute lexicalLocalUses occurs on
   Expr, ExprInhs, ExprInh, Exprs, AppExprs, AppExpr, AnnoAppExprs, AnnoExpr,
-  AssignExpr, PrimPatterns, PrimPattern;
+  PrimPatterns, PrimPattern;
 
 flowtype lexicalLocalUses {forward} on Expr;
 
 propagate lexicalLocalUses
   on Expr, ExprInhs, ExprInh, Exprs, AppExprs, AppExpr, AnnoAppExprs, AnnoExpr,
-     AssignExpr, PrimPatterns, PrimPattern
-  excluding lambdap, exprInh, noteAttachment;
+     PrimPatterns, PrimPattern
+  excluding lambdap, exprInh, noteAttachment, letp;
+
+{-- The bindings of a let: each one's fName, and the lexicalLocalUses of its right-hand side. -}
+monoid attribute lexicalLocalBindingUses :: [(String, [(String, Boolean)])];
+attribute lexicalLocalBindingUses occurs on AssignExpr;
+propagate lexicalLocalBindingUses on AssignExpr;
 
 fun markUnsafeUses [(String, Boolean)] ::= us::[(String, Boolean)] =
   map(\ u::(String, Boolean) -> (fst(u), false), us);
@@ -60,6 +67,26 @@ aspect production noteAttachment
 top::Expr ::= 'attachNote' note::Expr 'on' e::Expr 'end'
 {
   top.lexicalLocalUses := markUnsafeUses(note.lexicalLocalUses) ++ e.lexicalLocalUses;
+}
+
+aspect production letp
+top::Expr ::= la::AssignExpr  e::Expr
+{
+  -- A binding's right-hand side only runs if the binding is used, and the translation drops the
+  -- bindings the body never uses, so only the used bindings' right-hand sides count.
+  -- (A binding can't be used by its siblings: see la.env.)
+  top.lexicalLocalUses :=
+    e.lexicalLocalUses ++
+    flatMap(
+      \ b::(String, [(String, Boolean)]) ->
+        if lookup(fst(b), e.lexicalLocalUses).isJust then snd(b) else [],
+      la.lexicalLocalBindingUses);
+}
+
+aspect production assignExpr
+top::AssignExpr ::= id::Name '::' t::TypeExpr '=' e::Expr
+{
+  top.lexicalLocalBindingUses <- [(fName, e.lexicalLocalUses)];
 }
 
 aspect production lexicalLocalReference

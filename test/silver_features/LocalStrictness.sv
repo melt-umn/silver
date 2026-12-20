@@ -94,6 +94,31 @@ Integer ::= dummy::Integer
 }
 equalityTest(lsUnusedPatternVar(0), 3, Integer, silver_tests);
 
+-- The same with a primitive match, which binds the pattern variables directly (a case binds
+-- each one again with a let, which local strictness drops when it's unused).
+function lsUnusedPrimitivePatternVar
+Integer ::= dummy::Integer
+{
+  return
+    (match lsPair(error("a"), error("b")) return Integer with lsPair(a, b) -> 1 else -> 0 end) +
+    (match lsPair(2, error("b")) return Integer with lsPair(a, b) -> a else -> 0 end);
+}
+equalityTest(lsUnusedPrimitivePatternVar(0), 3, Integer, silver_tests);
+
+-- x's use in a binding that's never used doesn't count, so x is used once (and inlined), and is
+-- still evaluated after y.
+function lsUseInUnusedBinding
+Integer ::= dummy::Integer
+{
+  return
+    let x::Integer = genInt() in
+      let unused::Integer = x + error("unused") in
+        let y::Integer = genInt() in y - x end
+      end
+    end;
+}
+equalityTest(lsUseInUnusedBinding(0), -1, Integer, silver_tests);
+
 -- Types survive inlining: a polymorphic let, and primitive values (which Java boxes).
 fun lsId a ::= x::a = let y::a = x in y end;
 equalityTest(lsId(3), 3, Integer, silver_tests);
