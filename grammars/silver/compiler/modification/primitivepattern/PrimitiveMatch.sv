@@ -16,8 +16,7 @@ import silver:compiler:extension:patternmatching only Arrow_kwd, Vbar_kwd; -- TO
 import silver:compiler:translation:java:core;
 import silver:compiler:translation:java:type;
 
--- Actually only used for lists, in this file... TODO
-import silver:compiler:modification:let_fix only makeSpecialLocalBinding, lexicalLocalDef;
+import silver:compiler:modification:let_fix only lexicalLocalDef, LocalBinding, localBinding, localBindings, renderLocalBinding, bindScope;
 
 import silver:compiler:modification:list; -- Oh no, this is a hack! TODO
 
@@ -294,9 +293,14 @@ top::PrimPattern ::= @qn::QName  @ns::VarBinders  @e::Expr
   e.env = newScopeEnv(contextDefs ++ ns.defs, ns.env);
   e.isRoot = false;
   
+  -- See LocalStrictness.sv in silver:compiler:modification:let_fix:java. We don't inline pattern
+  -- variables, since their Java refers to this match's scrutinee.
+  local arm :: ([LocalBinding], (String, String)) =
+    bindScope(false, e.lexicalLocalUses, ns.localBindings, scopeBody(e.hoistedTranslation, e.translation));
   top.translation = "if(scrutineeNode instanceof " ++ makeProdName(qn.lookupValue.fullName) ++ ") { " ++
     (if null(prod_contexts) then "" else s"final ${makeProdName(qn.lookupValue.fullName)} ${scrutineeName} = (${makeProdName(qn.lookupValue.fullName)})scrutineeNode; ") ++
-    ns.translation ++ " return (" ++ performSubstitution(top.returnType, top.finalSubst).transType ++ ")" ++ e.translation ++ "; }";
+    implode("", map(renderLocalBinding, fst(arm))) ++ fst(snd(arm)) ++
+    " return (" ++ performSubstitution(top.returnType, top.finalSubst).transType ++ ")" ++ snd(snd(arm)) ++ "; }";
 }
 
 abstract production prodPatternGadt implements ProdPattern
@@ -393,9 +397,14 @@ top::PrimPattern ::= @qn::QName  @ns::VarBinders  @e::Expr
 
   e.isRoot = false;
   
+  -- See LocalStrictness.sv in silver:compiler:modification:let_fix:java. We don't inline pattern
+  -- variables, since their Java refers to this match's scrutinee.
+  local arm :: ([LocalBinding], (String, String)) =
+    bindScope(false, e.lexicalLocalUses, ns.localBindings, scopeBody(e.hoistedTranslation, e.translation));
   top.translation = "if(scrutineeNode instanceof " ++ makeProdName(qn.lookupValue.fullName) ++ ") { " ++
     (if null(prod_contexts) then "" else s"final ${makeProdName(qn.lookupValue.fullName)} ${scrutineeName} = (${makeProdName(qn.lookupValue.fullName)})scrutineeNode; ") ++
-    ns.translation ++ " return (" ++ performSubstitution(top.returnType, top.finalSubst).transType ++ ")" ++ e.translation ++ "; }";
+    implode("", map(renderLocalBinding, fst(arm))) ++ fst(snd(arm)) ++
+    " return (" ++ performSubstitution(top.returnType, top.finalSubst).transType ++ ")" ++ snd(snd(arm)) ++ "; }";
 }
 
 -- TODO: We currently provide the below for ease of translation from complex case exprs, but
@@ -560,18 +569,18 @@ top::PrimPattern ::= h::Name t::Name e::Expr
   e.env = newScopeEnv(consdefs, top.env);
   e.isRoot = false;
   
+  local elemTrans :: String = performSubstitution(elemType, top.finalSubst).transType;
+  local listTrans :: String = performSubstitution(top.scrutineeType, top.finalSubst).transType;
+  -- See prodPatternNormal. Each annotation goes with its declaration, if that's kept.
+  local arm :: ([LocalBinding], (String, String)) =
+    bindScope(false, e.lexicalLocalUses,
+      [localBinding(h_fName, s"(${elemTrans})scrutinee.head()", elemTrans, "@SuppressWarnings(\"unchecked\") "),
+       localBinding(t_fName, s"(${listTrans})scrutinee.tail()", listTrans, "@SuppressWarnings(\"unchecked\") ")],
+      scopeBody(e.hoistedTranslation, e.translation));
   top.translation =
-    let
-      elemTrans :: String = performSubstitution(elemType, top.finalSubst).transType,
-      listTrans :: String = performSubstitution(top.scrutineeType, top.finalSubst).transType
-    in
-      "if(!scrutineeIter.nil()) {" ++
-      "@SuppressWarnings(\"unchecked\") " ++
-      makeSpecialLocalBinding(h_fName, s"(${elemTrans})scrutinee.head()", elemTrans) ++
-      "@SuppressWarnings(\"unchecked\") " ++
-      makeSpecialLocalBinding(t_fName, s"(${listTrans})scrutinee.tail()", listTrans) ++
-      "return " ++ e.translation ++ "; }"
-    end;
+    "if(!scrutineeIter.nil()) {" ++
+    implode("", map(renderLocalBinding, fst(arm))) ++ fst(snd(arm)) ++
+    "return " ++ snd(snd(arm)) ++ "; }";
 }
 
 

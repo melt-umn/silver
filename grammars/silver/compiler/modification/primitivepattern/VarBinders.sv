@@ -3,7 +3,7 @@ grammar silver:compiler:modification:primitivepattern;
 import silver:compiler:translation:java:core;
 import silver:compiler:translation:java:type;
 
-import silver:compiler:modification:let_fix only makeSpecialLocalBinding, lexicalLocalDef;
+import silver:compiler:modification:let_fix only lexicalLocalDef, localBinding, localBindings;
 
 import silver:compiler:definition:flow:ast only just, PatternVarProjection, patternVarProjection, subtermVertexType, VertexType, FlowVertex, inhVertex;
 import silver:compiler:definition:flow:env only scrutineeVertexType;
@@ -12,12 +12,12 @@ import silver:compiler:definition:flow:env only scrutineeVertexType;
 tracked nonterminal VarBinders with 
   config, grammarName, env, compiledGrammars, frame,
   unparse, errors, defs, boundNames,
-  bindingTypes, bindingIndex, translation, varBinderCount,
+  bindingTypes, bindingIndex, localBindings, varBinderCount,
   finalSubst, flowProjections, bindingNames, flowEnv, matchingAgainst;
 tracked nonterminal VarBinder with
   config, grammarName, env, compiledGrammars, frame,
   unparse, errors, defs, boundNames,
-  bindingType, bindingIndex, translation,
+  bindingType, bindingIndex, localBindings,
   finalSubst, flowProjections, bindingName, flowEnv, matchingAgainst;
 
 flowtype decorate {
@@ -34,7 +34,7 @@ flowtype errors {decorate} on VarBinders, VarBinder;
 flowtype defs {decorate} on VarBinders, VarBinder;
 flowtype boundNames {} on VarBinders, VarBinder;
 
-propagate config, grammarName, env, compiledGrammars, frame, errors, defs, boundNames, finalSubst, flowEnv, matchingAgainst
+propagate config, grammarName, env, compiledGrammars, frame, errors, defs, boundNames, finalSubst, flowEnv, matchingAgainst, localBindings
   on VarBinders, VarBinder;
 
 --- Types of each child
@@ -60,7 +60,6 @@ top::VarBinders ::= v::VarBinder
 {
   top.unparse = v.unparse;
 
-  top.translation = v.translation;
   top.varBinderCount = 1;
   top.flowProjections = v.flowProjections;
 
@@ -79,7 +78,6 @@ top::VarBinders ::= v::VarBinder ',' vs::VarBinders
 {
   top.unparse = v.unparse ++ ", " ++ vs.unparse;
 
-  top.translation = v.translation ++ vs.translation;
   top.varBinderCount = 1 + vs.varBinderCount;
   top.flowProjections = v.flowProjections ++ vs.flowProjections;
 
@@ -108,7 +106,6 @@ top::VarBinders ::=
 {
   top.unparse = "";
   
-  top.translation = "";
   top.varBinderCount = 0;
   top.flowProjections = [];
 }
@@ -167,21 +164,21 @@ top::VarBinder ::= n::Name
   top.defs <- [lexicalLocalDef(top.grammarName, n.nameLoc, fName, ty, vt, deps, [])];
   top.boundNames <- [n.name];
 
-  top.translation = 
-    makeSpecialLocalBinding(fName,
-      if top.matchingAgainst.fromJust.namedSignature.outputElement.typerep.isData
-      then
-        if isDecorable(top.bindingType, top.env)
-        then s"scrutineeNode.childDecorated(${toString(top.bindingIndex)})"
-        else if top.bindingType.transType == finalTy.transType
-        then s"((${makeProdName(top.matchingAgainst.fromJust.fullName)})scrutineeNode).getChild_${top.bindingName}()"
-        else s"common.Util.<${finalTy.transType}>uncheckedCast(((${makeProdName(top.matchingAgainst.fromJust.fullName)})scrutineeNode).getChild_${top.bindingName}())"
-      else "scrutinee." ++
-        (if isDecorable(top.bindingType, top.env)
-         then "childDecorated("
-         else s"<${finalTy.transType}>childAsIs(") ++
-        toString(top.bindingIndex) ++ ")",
-      finalTy.transType);
+  -- The Java for this child of the scrutinee.
+  local accessTrans :: String =
+    if top.matchingAgainst.fromJust.namedSignature.outputElement.typerep.isData
+    then
+      if isDecorable(top.bindingType, top.env)
+      then s"scrutineeNode.childDecorated(${toString(top.bindingIndex)})"
+      else if top.bindingType.transType == finalTy.transType
+      then s"((${makeProdName(top.matchingAgainst.fromJust.fullName)})scrutineeNode).getChild_${top.bindingName}()"
+      else s"common.Util.<${finalTy.transType}>uncheckedCast(((${makeProdName(top.matchingAgainst.fromJust.fullName)})scrutineeNode).getChild_${top.bindingName}())"
+    else "scrutinee." ++
+      (if isDecorable(top.bindingType, top.env)
+       then "childDecorated("
+       else s"<${finalTy.transType}>childAsIs(") ++
+      toString(top.bindingIndex) ++ ")";
+  top.localBindings <- [localBinding(fName, accessTrans, finalTy.transType, "")];
   
   -- We prevent this to prevent newbies from thinking patterns are "typecase"
   -- (Types have to be upper case)
@@ -203,6 +200,5 @@ top::VarBinder ::= '_'
 {
   top.unparse = "_";
   top.flowProjections = [];
-  top.translation = "";
 }
 
