@@ -156,10 +156,8 @@ Boolean ::= dummy::Integer
 }
 equalityTest(lsNotComparison(0), false, Boolean, silver_tests);
 
--- A GADT pattern's arm refines the result type.
--- (Without local strictness this doesn't compile, which is an older bug: the case compiler binds
--- a __match_fail local of the refined type to the outer one, whose Java type is Object, with no
--- cast. Local strictness inlines that local, so the arm's own cast applies.)
+-- A GADT pattern's arm refines the result type. (For the same with a case, see
+-- local_strictness_gadt/.)
 nonterminal LSExpr<a>;
 abstract production lsIntExpr
 top::LSExpr<Integer> ::= i::Integer
@@ -172,9 +170,10 @@ function lsEvalExpr
 a ::= e::LSExpr<a>
 {
   return
-    case e of
-    | lsIntExpr(i) -> let j::Integer = i + 1 in j * j end
+    match e return a with
+      lsIntExpr(i) -> let j::Integer = i + 1 in j * j end
     | lsBoolExpr(b) -> let c::Boolean = !b in c && c end
+    else -> error("lsEvalExpr")
     end;
 }
 equalityTest(lsEvalExpr(lsIntExpr(2)), 9, Integer, silver_tests);
