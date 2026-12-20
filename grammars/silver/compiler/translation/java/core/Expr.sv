@@ -39,6 +39,14 @@ inherited attribute sameProdAsProductionDefinedOn :: Boolean occurs on Expr;
  -}
 synthesized attribute generalizedTranslation :: String occurs on Expr;
 
+{--
+ - The translation of this expression in return position (`return e;`), as the Java statements
+ - to emit before the `return`, and the expression to return; or nothing() if there are no such
+ - statements, in which case this is just `translation`.
+ - A let needs a closure to declare its locals in an expression, but not before a return.
+ -}
+synthesized attribute hoistedTranslation :: Maybe<(String, String)> occurs on Expr;
+
 aspect default production
 top::Expr ::=
 {
@@ -47,7 +55,15 @@ top::Expr ::=
     s"${top.translation}.invoke(${makeOriginContextRef(top)}, new Object[]{${argsTranslation(top.invokeArgs)}}, ${namedargsTranslation(top.invokeNamedArgs)})";
   top.invokeLazyTranslation = wrapThunk(top.invokeTranslation, top.frame.lazyApplication);
   top.generalizedTranslation = top.translation;
+  top.hoistedTranslation = nothing();
 }
+
+{--
+ - The Java for an expression in return position, from its hoistedTranslation and translation:
+ - the statements to emit before the `return`, and the expression to return.
+ -}
+fun scopeBody (String, String) ::= hoisted::Maybe<(String, String)>  trans::String =
+  fromMaybe(("", trans), hoisted);
 
 aspect production errorExpr
 top::Expr ::= msg::[Message]
