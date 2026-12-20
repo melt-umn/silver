@@ -24,10 +24,12 @@ import silver:compiler:translation:java:core;
  -
  - Which uses are evaluated at most once comes from the lexicalLocalUses analysis. That relies on
  - an invariant of the translation (see LocalUses.sv in silver:compiler:definition:flow:env). We
- - also count the local's occurrences in the Java we're about to emit, and only drop or inline it
- - if the count agrees with the analysis; otherwise we keep its thunk, which is always correct.
- - This catches a template that emits a child twice, but not one that wraps a child in a barrier
- - the analysis doesn't know about.
+ - also count the local's occurrences in the Java we're about to emit. If there are none, we drop
+ - the local, whatever the analysis says, since no Java can refer to it (e.g. it's only used in a
+ - note, which is only emitted at origin sites, and there may be none). Otherwise we only inline it
+ - if the count agrees with the analysis (one use, evaluated at most once); else we keep its
+ - thunk, which is always correct. This catches a template that emits a child twice, but not one
+ - that wraps a child in a barrier the analysis doesn't know about.
  -}
 
 {--
@@ -95,8 +97,8 @@ function emitLocalBinding
   local analyzed :: [Boolean] = lookupAll(fn, uses);
 
   -- The Java: how many times the local occurs in the body (0, 1 or 2+), and how many of those
-  -- are strict. We only look when the analysis says the local is unused or used once, since this
-  -- flattens the body's text.
+  -- are strict. This counts any name the local's name is a prefix of too, so it may count too
+  -- many, but never too few.
   local name :: String = makeLocalValueName(fn);
   local strictRef :: String = name ++ ".eval()";
   local refs :: Integer = occurrencesIn(name, stmts) + occurrencesIn(name, expr);
@@ -114,10 +116,11 @@ function emitLocalBinding
   local fits :: Boolean = length(stmts) + length(expr) + length(rhs) <= localInlineMaxChars;
 
   return
-    if null(analyzed) then (if refs == 0 then drop else keep)
-    -- Used more than once, or under a barrier.
+    -- Nothing refers to it.
+    if refs == 0 then drop
+    -- Used more than once, or under a barrier (or the Java refers to it, and the analysis doesn't
+    -- know why).
     else if analyzed != [true] then keep
-    else if refs == 0 then drop
     else if inlineOk && refs == 1 && fits then inline
     else keep;
 }

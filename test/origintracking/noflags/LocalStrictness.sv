@@ -42,3 +42,21 @@ Nat ::= dummy::Integer
 }
 
 equalityTest(getOriginNotesString(inhInLambda(0)), "debug call", String, oitests);
+
+-- A note is only emitted at the origin sites under it, and 5 isn't one, so the Java never refers
+-- to x, though lexicalLocalUses lists x's use in the note (as not safe to inline). Local
+-- strictness drops a local the Java never refers to, whatever the analysis says.
+function noteNoSite
+Integer ::= dummy::Integer
+{
+  return let x::Integer = genInt() in attachNote dbgNote(toString(x)) on 5 end end;
+}
+equalityTest(noteNoSite(0), 5, Integer, oitests);
+
+-- The same with a pattern variable: the case binds a with a let, which only the note uses.
+function noteNoSitePattern
+Integer ::= p::(Integer, Integer)
+{
+  return case p of (a, b) -> attachNote dbgNote(toString(a)) on b end end;
+}
+equalityTest(noteNoSitePattern((1, 2)), 2, Integer, oitests);
