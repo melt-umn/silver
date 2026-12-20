@@ -271,6 +271,34 @@ Integer ::= n::Integer
 }
 equalityTest(lsReturnNested(2), 153, Integer, silver_tests);
 
+-- A case binds its scrutinee (__match_expr), and what it does if an arm doesn't match
+-- (__match_fail: here, try the next arm), with lets that are each used once here. They're inlined
+-- even into a case whose Java is long, if the method they go in isn't: most of this case's Java
+-- is in the thunks of the list's elements, which are methods of their own (see
+-- localInlineMaxChars). The next arm still only runs if the first doesn't match.
+function lsBigCase
+[Integer] ::= m::Maybe<Integer>  y::Integer
+{
+  return
+    case m of
+    | just(1) -> [y]
+    | just(x) ->
+        [x] ++ [x + 1] ++ [x + 2] ++ [x + 3] ++ [x + 4] ++ [x + 5] ++ [x + 6] ++ [x + 7]
+        ++ [x + 8] ++ [x + 9] ++ [x + 10] ++ [x + 11] ++ [x + 12] ++ [x + 13] ++ [x + 14]
+        ++ [x + 15] ++ [x + 16] ++ [x + 17] ++ [x + 18] ++ [x + 19] ++ [x + 20] ++ [x + 21]
+        ++ [x + 22] ++ [x + 23] ++ [x + 24] ++ [x + 25] ++ [x + 26] ++ [x + 27] ++ [x + 28]
+        ++ [x + 29] ++ [x + 30] ++ [x + 31] ++ [x + 32] ++ [x + 33] ++ [x + 34] ++ [x + 35]
+        ++ [x + 36] ++ [x + 37] ++ [x + 38] ++ [x + 39] ++ [x + 40] ++ [x + 41] ++ [x + 42]
+        ++ [x + 43] ++ [x + 44] ++ [x + 45] ++ [x + 46] ++ [x + 47] ++ [x + 48] ++ [x + 49]
+        ++ [x + 50] ++ [x + 51] ++ [x + 52] ++ [x + 53] ++ [x + 54] ++ [x + 55] ++ [x + 56]
+        ++ [x + 57] ++ [x + 58] ++ [x + 59]
+    | nothing() -> []
+    end;
+}
+equalityTest(lsBigCase(just(1), 7), [7], [Integer], silver_tests);
+equalityTest(lsBigCase(just(2), 0), range(2, 62), [Integer], silver_tests);
+equalityTest(lsBigCase(nothing(), 0), [], [Integer], silver_tests);
+
 -- A let that isn't in return position, and has nothing left to declare once its local is
 -- inlined, only goes in place if it's small; if not (like the second one here), it keeps its
 -- closure (see localInPlaceMaxChars). Either way, it runs at the same point: the left operand of

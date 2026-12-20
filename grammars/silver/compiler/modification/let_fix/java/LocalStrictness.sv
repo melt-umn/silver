@@ -56,28 +56,28 @@ propagate localBindings on AssignExpr;
 
 {--
  - The most Java, in characters, that local strictness may move into a method from the methods of
- - other classes (thunks and closures), in one step. All of a scope's Java that isn't in a nested
- - class (e.g. another thunk) ends up in one method, so we:
- -  - only inline a local if the scope's Java, after inlining it, is at most this long. This keeps
- -    a chain of lets, each used once, from adding up to one method;
+ - other classes (thunks and closures), in one step. We:
+ -  - only inline a local if the method around its use (the scope's own method, unless the use
+ -    is in a nested class, e.g. another thunk) has at most this much Java after inlining it.
+ -    This keeps a chain of lets, each used once, from adding up to one method;
  -  - only drop the closure of a let in return position, so that its Java goes before and in the
- -    return (see hoistedTranslation), if the part of that Java in its closure's method (its
- -    javaMethodLength) is at most this long;
- -  - only leave the bodies of a match's arms in the match's eval method if the parts of them in
- -    that method add up to at most this long; if not, each arm's body that's longer than its
- -    share goes in a closure of its own (see matchPrimitiveReal). The case compiler gives each arm
- -    a let (of __match_fail), whose closure used to keep each arm's body in a method of its own.
+ -    return (see hoistedTranslation), if that Java is at most this long;
+ -  - only leave the bodies of a match's arms in the match's eval method if they add up to at
+ -    most this long; if not, each arm's body that's longer than its share goes in a closure of
+ -    its own (see matchPrimitiveReal). The case compiler gives each arm a let (of __match_fail),
+ -    whose closure used to keep each arm's body in a method of its own.
  - So each of these makes a method at most about this much bigger (8000 characters of Java are a
  - few KB of bytecode), which keeps it within what javac (64KB of bytecode) and the JIT (8000
  - bytes) take, unless it was close already. A method has one return, or one per arm of a match,
  - but it can have any number of lets elsewhere, whose Java we bound much more tightly: see
  - localInPlaceMaxChars.
- - The last two only count the Java that would really move, and not the bodies of anonymous
- - classes in it (e.g. the thunks of lazy arguments, or the PatternLazy of a match), which are
- - methods of their own wherever they are. Keeping a closure that we didn't need to costs two
- - frames of Java stack (Thunk.eval and the closure's eval) each time it runs, which adds up in
- - a deep recursion: e.g. composeSubst's case compiles to a few lets around a match whose arms
- - are matches, and the type checker composes substitutions as deep as a long expression.
+ - We only count the Java that would really be in the method (see javaMethodLength), and not the
+ - bodies of the anonymous classes in it (e.g. the thunks of lazy arguments, or the PatternLazy of
+ - a match), which are methods of their own wherever they are. Keeping a closure that we didn't
+ - need to costs two frames of Java stack (Thunk.eval and the closure's eval) each time it runs,
+ - which adds up in a deep recursion: e.g. composeSubst's case compiles to a few lets around a
+ - match whose arms are matches, and the type checker composes substitutions as deep as a long
+ - expression.
  -}
 global localInlineMaxChars :: Integer = 8000;
 
@@ -99,19 +99,38 @@ global localInPlaceMaxChars :: Integer = 500;
 {--
  - About how much of the Java `s` (an expression, or declarations) is in the method it's in, in
  - characters: all of it but the bodies of the anonymous classes (and lambdas) in it, which are
- - methods of their own. A { after a ] starts an array initializer, which isn't. We skip string
- - and character literals and comments, and if the braces in the rest don't match, we give up
- - and count all of `s`. This is only a heuristic; it doesn't matter for correctness.
+ - methods of their own. We skip string and character literals and comments, and if the braces
+ - or parentheses in the rest don't match, we give up and count all of `s`. This is only a
+ - heuristic; it doesn't matter for correctness.
+ -}
+fun javaMethodLength Integer ::= s::String = javaMethodScan(s, -1);
+
+{--
+ - About how much Java is in the innermost method (or lambda) body in `s` around index `i`,
+ - counted as javaMethodLength counts it; or nothing() if `i` is in none, but at the top level of
+ - `s` (or if we give up).
+ -}
+fun javaMethodLengthAround Maybe<Integer> ::= s::String  i::Integer =
+  let n::Integer = javaMethodScan(s, i)
+  in if n < 0 then nothing() else just(n)
+  end;
+
+{--
+ - For javaMethodLength (if `i` is -1) and javaMethodLengthAround (if `i` is an index in `s`,
+ - giving -1 for nothing()). A { starts a method of its own (the body of a class, a method or a
+ - lambda) unless it follows a ] (an array initializer), the ) of an if, while or the like, or
+ - else, try, finally or do (a block of statements, e.g. an arm of a match). The Java in a block
+ - or an array initializer is in the method around it.
  - (Silver can only see a string one character at a time by recursion, as deep as the string is
  - long, so this is Java.)
  -}
-function javaMethodLength
-Integer ::= s::String
+function javaMethodScan
+Integer ::= s::String  i::Integer
 {
-  return length(s);
+  return if i < 0 then length(s) else -1;
 } foreign {
-  -- Character codes: 10 \n, 34 ", 39 ', 42 *, 47 /, 92 \, 93 ], 123 {, 125 }.
-  "java" : return "Integer.valueOf(((java.util.function.ToIntFunction<String>)(jmlS) -> { int jmlN = jmlS.length(), jmlInner = 0, jmlOwn = 0, jmlTop = 0, jmlStart = 0, jmlPrev = 0; java.util.BitSet jmlStack = new java.util.BitSet(); for (int jmlI = 0; jmlI < jmlN; jmlI++) { int jmlC = jmlS.charAt(jmlI); if (jmlC == 34 || jmlC == 39) { for (jmlI++; jmlI < jmlN && jmlS.charAt(jmlI) != jmlC; jmlI++) { if (jmlS.charAt(jmlI) == 92) jmlI++; } } else if (jmlC == 47 && jmlI + 1 < jmlN && jmlS.charAt(jmlI + 1) == 47) { while (jmlI + 1 < jmlN && jmlS.charAt(jmlI + 1) != 10) jmlI++; continue; } else if (jmlC == 47 && jmlI + 1 < jmlN && jmlS.charAt(jmlI + 1) == 42) { for (jmlI += 2; jmlI + 1 < jmlN && !(jmlS.charAt(jmlI) == 42 && jmlS.charAt(jmlI + 1) == 47); jmlI++) {} jmlI++; continue; } else if (jmlC == 123) { boolean jmlMethod = jmlPrev != 93; jmlStack.set(jmlTop++, jmlMethod); if (jmlMethod && jmlOwn++ == 0) jmlStart = jmlI; } else if (jmlC == 125) { if (jmlTop == 0) return jmlN; if (jmlStack.get(--jmlTop) && --jmlOwn == 0) jmlInner += jmlI - jmlStart + 1; } if (!Character.isWhitespace(jmlC)) jmlPrev = jmlC; } return jmlTop == 0 ? jmlN - jmlInner : jmlN; }).applyAsInt(%s%.toString()))";
+  -- Character codes: 10 \n, 34 ", 39 ', 40 (, 41 ), 42 *, 47 /, 92 \, 93 ], 123 {, 125 }.
+  "java" : return "Integer.valueOf(((java.util.function.ToIntBiFunction<String, Integer>)(jmlS, jmlAt) -> { int jmlN = jmlS.length(), jmlP = jmlAt, jmlPrev = 0, jmlTopInner = 0, jmlParens = 0, jmlTarget = -2; boolean jmlControl = false; java.util.BitSet jmlParenControl = new java.util.BitSet(); java.util.ArrayList<int[]> jmlBraces = new java.util.ArrayList<>(); java.util.Set<String> jmlControlWords = java.util.Set.of(\"if\", \"while\", \"for\", \"switch\", \"catch\", \"synchronized\"); java.util.Set<String> jmlBlockWords = java.util.Set.of(\"else\", \"try\", \"finally\", \"do\"); java.util.function.IntFunction<String> jmlWordBefore = (jmlJ) -> { int jmlE = jmlJ; while (jmlE > 0 && Character.isWhitespace(jmlS.charAt(jmlE - 1))) jmlE--; int jmlB = jmlE; while (jmlB > 0 && Character.isJavaIdentifierPart(jmlS.charAt(jmlB - 1))) jmlB--; return jmlS.substring(jmlB, jmlE); }; for (int jmlI = 0; jmlI < jmlN; jmlI++) { if (jmlTarget == -2 && jmlP >= 0 && jmlI >= jmlP) { jmlTarget = -1; for (int jmlK = jmlBraces.size() - 1; jmlK >= 0 && jmlTarget == -1; jmlK--) if (jmlBraces.get(jmlK)[1] == 1) jmlTarget = jmlK; if (jmlTarget == -1) return -1; } int jmlC = jmlS.charAt(jmlI); if (jmlC == 34 || jmlC == 39) { for (jmlI++; jmlI < jmlN && jmlS.charAt(jmlI) != jmlC; jmlI++) { if (jmlS.charAt(jmlI) == 92) jmlI++; } } else if (jmlC == 47 && jmlI + 1 < jmlN && jmlS.charAt(jmlI + 1) == 47) { while (jmlI + 1 < jmlN && jmlS.charAt(jmlI + 1) != 10) jmlI++; continue; } else if (jmlC == 47 && jmlI + 1 < jmlN && jmlS.charAt(jmlI + 1) == 42) { for (jmlI += 2; jmlI + 1 < jmlN && !(jmlS.charAt(jmlI) == 42 && jmlS.charAt(jmlI + 1) == 47); jmlI++) {} jmlI++; continue; } else if (jmlC == 40) { jmlParenControl.set(jmlParens++, jmlControlWords.contains(jmlWordBefore.apply(jmlI))); } else if (jmlC == 41) { if (jmlParens == 0) return jmlP < 0 ? jmlN : -1; jmlControl = jmlParenControl.get(--jmlParens); } else if (jmlC == 123) { boolean jmlBlock = jmlPrev == 93 || (jmlPrev == 41 && jmlControl) || jmlBlockWords.contains(jmlWordBefore.apply(jmlI)); jmlBraces.add(new int[]{jmlI, jmlBlock ? 0 : 1, 0}); } else if (jmlC == 125) { if (jmlBraces.isEmpty()) return jmlP < 0 ? jmlN : -1; int jmlK = jmlBraces.size() - 1; int[] jmlB = jmlBraces.remove(jmlK); if (jmlB[1] == 1) { if (jmlK == jmlTarget) return jmlI - jmlB[0] - 1 - jmlB[2]; int jmlO = jmlK - 1; while (jmlO >= 0 && jmlBraces.get(jmlO)[1] == 0) jmlO--; if (jmlO >= 0) jmlBraces.get(jmlO)[2] += jmlI - jmlB[0] + 1; else jmlTopInner += jmlI - jmlB[0] + 1; } } if (!Character.isWhitespace(jmlC)) jmlPrev = jmlC; } return jmlP >= 0 ? -1 : jmlBraces.isEmpty() && jmlParens == 0 ? jmlN - jmlTopInner : jmlN; }).applyAsInt(%s%.toString(), %i%))";
 }
 
 {--
@@ -175,12 +194,13 @@ function emitLocalBinding
   local strictRef :: String = name ++ ".eval()";
   local refs :: Integer = occurrencesIn(name, stmts) + occurrencesIn(name, expr);
   local strictRefs :: Integer = occurrencesIn(strictRef, stmts) + occurrencesIn(strictRef, expr);
-  -- How deep the local's one use is nested in braces in the body (see localInlineMaxDepth).
+  -- Where the local's one use is: in the statements, or else in the expression, at useIndex.
   -- The statements are whole statements, so they leave the expression unnested.
-  local useDepth :: Integer =
-    let i::Integer = indexOf(name, stmts)
-    in braceDepth(if i != -1 then substring(0, i, stmts) else substring(0, indexOf(name, expr), expr))
-    end;
+  local useInStmts :: Boolean = indexOf(name, stmts) != -1;
+  local useText :: String = if useInStmts then stmts else expr;
+  local useIndex :: Integer = indexOf(name, useText);
+  -- How deep the use is nested in braces in the body (see localInlineMaxDepth).
+  local useDepth :: Integer = braceDepth(substring(0, useIndex, useText));
 
   local keep :: ([LocalBinding], (String, String)) = (b :: fst(acc), snd(acc));
   local drop :: ([LocalBinding], (String, String)) = acc;
@@ -191,7 +211,15 @@ function emitLocalBinding
     if strictRefs == 1 then s"((${ty})(${rhs}))" else wrapThunkText(rhs, ty);
   local inline :: ([LocalBinding], (String, String)) =
     (fst(acc), (substitute(target, replacement, stmts), substitute(target, replacement, expr)));
-  local fits :: Boolean = length(stmts) + length(expr) + length(rhs) <= localInlineMaxChars;
+  -- How much Java is in the method around the use (see localInlineMaxChars): the scope's own
+  -- method, unless the use is in a nested class (e.g. the thunk of a lazy argument, or a match's
+  -- PatternLazy). Inlining puts replacement there, in place of the use.
+  local useMethodLength :: Integer =
+    case javaMethodLengthAround(useText, useIndex) of
+    | just(n) -> n
+    | nothing() -> javaMethodLength(stmts) + javaMethodLength(expr)
+    end;
+  local fits :: Boolean = useMethodLength + javaMethodLength(replacement) <= localInlineMaxChars;
 
   return
     -- Nothing refers to it.
@@ -199,6 +227,6 @@ function emitLocalBinding
     -- Used more than once, or under a barrier (or the Java refers to it, and the analysis doesn't
     -- know why).
     else if analyzed != [true] then keep
-    else if inlineOk && refs == 1 && fits && useDepth <= localInlineMaxDepth then inline
+    else if inlineOk && refs == 1 && useDepth <= localInlineMaxDepth && fits then inline
     else keep;
 }
