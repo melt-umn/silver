@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+
+# Type checking lsBig, one expression of about 6000 terms, recurses about that deep. That only
+# fits in support/bin/silver's default -Xss20M once C2 has compiled (and inlined) the type
+# checker, and even then barely: so whether it fits can change with any change to the compiler's
+# code, or how busy the machine is. Give it room (a later -Xss wins).
+
+set -eu
+export SVJVM_FLAGS="${SVJVM_FLAGS:--Xmx5000M -Xss20M} -Xss64M"
+exec ../../../support/bin/silver "$@"
