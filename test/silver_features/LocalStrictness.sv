@@ -1,0 +1,247 @@
+grammar silver_features;
+
+-- Tests for local strictness in the Java translation (LocalStrictness.sv in
+-- silver:compiler:modification:let_fix:java): it drops the thunks of unused lets and pattern
+-- variables, inlines lets that are used once, and declares the locals of a let in return
+-- position before the return, rather than in a closure.
+-- The functions take a dummy argument, so each test evaluates them anew.
+
+-- Inlining doesn't change when a let is evaluated: y's genInt() still runs before x's, since
+-- Java evaluates the left operand of `-` first.
+function lsOrder
+Integer ::= dummy::Integer
+{
+  return let x::Integer = genInt() in let y::Integer = genInt() in y - x end end;
+}
+equalityTest(lsOrder(0), -1, Integer, silver_tests);
+
+-- A lambda body may run many times, so a let it uses isn't inlined into it.
+function lsLambda
+Boolean ::= dummy::Integer
+{
+  return let x::Integer = genInt() in let f::(Integer ::= Integer) = \ i::Integer -> x + i in f(0) == f(0) end end;
+}
+equalityTest(lsLambda(0), true, Boolean, silver_tests);
+
+function lsLambdaMap
+Boolean ::= dummy::Integer
+{
+  return let x::Integer = genInt() in let l::[Integer] = map(\ i::Integer -> x + i, [0, 0]) in head(l) == last(l) end end;
+}
+equalityTest(lsLambdaMap(0), true, Boolean, silver_tests);
+
+-- An unused let is never evaluated, and nor is one used once lazily.
+function lsLazy
+Integer ::= dummy::Integer
+{
+  return let x::Integer = error("x") in let y::Integer = error("y") in fst((5, y)) end end;
+}
+equalityTest(lsLazy(0), 5, Integer, silver_tests);
+
+fun lsIgnoreInt Integer ::= dummy::Integer = 7;
+
+-- A let in a lazy position stays lazy, even when it no longer needs a closure.
+function lsLazyLet
+Integer ::= dummy::Integer
+{
+  return lsIgnoreInt(let x::Integer = error("x") in x end);
+}
+equalityTest(lsLazyLet(0), 7, Integer, silver_tests);
+
+nonterminal LSNode with lsSyn;
+synthesized attribute lsSyn :: Integer;
+abstract production lsNode
+top::LSNode ::=
+{
+  top.lsSyn = 1;
+}
+
+fun lsIgnoreNode Integer ::= dummy::LSNode = 7;
+
+-- Undecorating a decorated local used once lazily doesn't evaluate it.
+function lsLazyUndecorate
+Integer ::= dummy::Integer
+{
+  return let d::Decorated LSNode = error("d") in lsIgnoreNode(^d) end;
+}
+equalityTest(lsLazyUndecorate(0), 7, Integer, silver_tests);
+
+-- Pattern variables refer to their own match's scrutinee, even inside a nested match, so h
+-- (used once) isn't inlined into the inner match.
+function lsNestedCons
+Integer ::= l::[Integer]
+{
+  return case l of h :: t -> case t of h2 :: _ -> h + h2 | [] -> 10 end | [] -> 0 end;
+}
+equalityTest(lsNestedCons([1, 2, 3]), 3, Integer, silver_tests);
+equalityTest(lsNestedCons([4]), 10, Integer, silver_tests);
+equalityTest(lsNestedCons([]), 0, Integer, silver_tests);
+
+nonterminal LSPair with lsSyn;
+abstract production lsPair
+top::LSPair ::= a::Integer  b::LSNode
+{
+  top.lsSyn = b.lsSyn;
+}
+
+-- An unused pattern variable is never evaluated.
+function lsUnusedPatternVar
+Integer ::= dummy::Integer
+{
+  return
+    (case lsPair(error("a"), lsNode()) of lsPair(a, b) -> b.lsSyn end) +
+    (case lsPair(2, error("b")) of lsPair(a, b) -> a end);
+}
+equalityTest(lsUnusedPatternVar(0), 3, Integer, silver_tests);
+
+-- Types survive inlining: a polymorphic let, and primitive values (which Java boxes).
+fun lsId a ::= x::a = let y::a = x in y end;
+equalityTest(lsId(3), 3, Integer, silver_tests);
+equalityTest(lsId("abc"), "abc", String, silver_tests);
+
+function lsInteger
+Boolean ::= dummy::Integer
+{
+  return let i::Integer = 5 in i == 5 end;
+}
+equalityTest(lsInteger(0), true, Boolean, silver_tests);
+
+function lsBoolean
+Boolean ::= dummy::Integer
+{
+  return let b::Boolean = 1 < 2 in b == true end;
+}
+equalityTest(lsBoolean(0), true, Boolean, silver_tests);
+
+function lsFloat
+Boolean ::= dummy::Integer
+{
+  return let f::Float = 1.5 in f == 1.5 end;
+}
+equalityTest(lsFloat(0), true, Boolean, silver_tests);
+
+-- The Java for a string comparison isn't parenthesized, so `!` must not be applied to just
+-- part of it.
+function lsNotComparison
+Boolean ::= dummy::Integer
+{
+  return let b::Boolean = "a" < "b" in !b end;
+}
+equalityTest(lsNotComparison(0), false, Boolean, silver_tests);
+
+-- A GADT pattern's arm refines the result type.
+-- (Without local strictness this doesn't compile, which is an older bug: the case compiler binds
+-- a __match_fail local of the refined type to the outer one, whose Java type is Object, with no
+-- cast. Local strictness inlines that local, so the arm's own cast applies.)
+nonterminal LSExpr<a>;
+abstract production lsIntExpr
+top::LSExpr<Integer> ::= i::Integer
+{}
+abstract production lsBoolExpr
+top::LSExpr<Boolean> ::= b::Boolean
+{}
+
+function lsEvalExpr
+a ::= e::LSExpr<a>
+{
+  return
+    case e of
+    | lsIntExpr(i) -> let j::Integer = i + 1 in j * j end
+    | lsBoolExpr(b) -> let c::Boolean = !b in c && c end
+    end;
+}
+equalityTest(lsEvalExpr(lsIntExpr(2)), 9, Integer, silver_tests);
+equalityTest(lsEvalExpr(lsBoolExpr(false)), true, Boolean, silver_tests);
+
+-- Lets in return position, whose locals are declared before the return. Each of these lets
+-- uses its local twice, so it isn't inlined.
+function lsReturnFunction
+Integer ::= n::Integer
+{
+  return let x::Integer = n + 1 in x * x end;
+}
+equalityTest(lsReturnFunction(2), 9, Integer, silver_tests);
+
+fun lsReturnConcise Integer ::= n::Integer = let x::Integer = n + 1 in x * x end;
+equalityTest(lsReturnConcise(2), 9, Integer, silver_tests);
+
+function lsReturnLambda
+Integer ::= n::Integer
+{
+  return (\ m::Integer -> let x::Integer = m + 1 in x * x end)(n);
+}
+equalityTest(lsReturnLambda(2), 9, Integer, silver_tests);
+
+function lsReturnArm
+Integer ::= m::Maybe<Integer>
+{
+  return
+    case m of
+    | just(n) -> let x::Integer = n + 1 in x * x end
+    | nothing() -> let y::Integer = 2 in y + y end
+    end;
+}
+equalityTest(lsReturnArm(just(2)), 9, Integer, silver_tests);
+equalityTest(lsReturnArm(nothing()), 4, Integer, silver_tests);
+
+function lsReturnPrimitiveArms
+Integer ::= i::Integer  f::Float  s::String  b::Boolean  l::[Integer]
+{
+  return
+    (case i of 1 -> let x::Integer = i + 2 in x * x end | _ -> 0 end) +
+    (case f of 1.5 -> let x::Integer = 4 in x * x end | _ -> 0 end) +
+    (case s of "a" -> let x::Integer = 5 in x * x end | _ -> 0 end) +
+    (case b of true -> let x::Integer = 6 in x * x end | false -> 0 end) +
+    (case l of [] -> let x::Integer = 7 in x * x end | h :: _ -> let x::Integer = h in x * x end end);
+}
+equalityTest(lsReturnPrimitiveArms(1, 1.5, "a", true, []), 9 + 16 + 25 + 36 + 49, Integer, silver_tests);
+equalityTest(lsReturnPrimitiveArms(0, 0.0, "", false, [8]), 64, Integer, silver_tests);
+
+function lsReturnFailure
+Integer ::= m::Maybe<Integer>
+{
+  return
+    match m return Integer with
+      just(n) -> n
+    else -> let x::Integer = 3 in x * x end
+    end;
+}
+equalityTest(lsReturnFailure(nothing()), 9, Integer, silver_tests);
+equalityTest(lsReturnFailure(just(1)), 1, Integer, silver_tests);
+
+synthesized attribute lsReturned :: Integer occurs on LSPair;
+aspect production lsPair
+top::LSPair ::= a::Integer  b::LSNode
+{
+  top.lsReturned = let x::Integer = a + 1 in x * x end;
+}
+equalityTest(decorate lsPair(2, lsNode()) with {}.lsReturned, 9, Integer, silver_tests);
+
+nonterminal LSInhNode with lsInh, lsSyn;
+inherited attribute lsInh :: Integer;
+abstract production lsInhNode
+top::LSInhNode ::=
+{
+  top.lsSyn = top.lsInh;
+}
+
+function lsReturnInh
+Integer ::= n::Integer
+{
+  return decorate lsInhNode() with { lsInh = let x::Integer = n + 1 in x * x end; }.lsSyn;
+}
+equalityTest(lsReturnInh(2), 9, Integer, silver_tests);
+
+function lsReturnNested
+Integer ::= n::Integer
+{
+  return
+    let a::Integer = n + 1 in
+      let b::Integer = a * a in
+        let c::Integer = b + a in
+          c * c + b
+        end
+      end
+    end;
+}
+equalityTest(lsReturnNested(2), 153, Integer, silver_tests);
