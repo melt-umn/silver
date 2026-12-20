@@ -19,3 +19,26 @@ equalityTest(
   | _ -> false
   end,
   true, Boolean, oitests);
+
+-- An inherited attribute's value in `decorate ... with` becomes a common.Lazy, which rebinds
+-- originCtx, so a let used once there mustn't be inlined into it: here, in a lambda, z() would
+-- then get the origin context of the decoration's surroundings rather than the lambda call's,
+-- and lose the note attached to the call.
+nonterminal LSHolder with lsHolderInh, lsHolderSyn;
+inherited attribute lsHolderInh :: Nat;
+synthesized attribute lsHolderSyn :: Nat;
+abstract production lsHolder
+top::LSHolder ::=
+{
+  top.lsHolderSyn = top.lsHolderInh;
+}
+
+function inhInLambda
+Nat ::= dummy::Integer
+{
+  local f::(Nat ::= Integer) =
+    \ i::Integer -> let x::Nat = z() in (decorate lsHolder() with { lsHolderInh = x; }).lsHolderSyn end;
+  return attachNote dbgNote("call") on f(0) end;
+}
+
+equalityTest(getOriginNotesString(inhInLambda(0)), "debug call", String, oitests);
