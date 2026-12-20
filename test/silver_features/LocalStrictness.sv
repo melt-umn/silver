@@ -147,8 +147,7 @@ Boolean ::= dummy::Integer
 }
 equalityTest(lsFloat(0), true, Boolean, silver_tests);
 
--- The Java for a string comparison isn't parenthesized, so `!` must not be applied to just
--- part of it.
+-- An inlined local's Java is parenthesized, so `!` applies to all of it.
 function lsNotComparison
 Boolean ::= dummy::Integer
 {
