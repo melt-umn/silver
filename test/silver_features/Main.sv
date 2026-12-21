@@ -29,6 +29,10 @@ equalityTest( -4 % -3, -1, Integer, silver_tests );
 equalityTest( "abc" == "abc", true, Boolean, silver_tests );
 equalityTest( "abc" == "ABC", false, Boolean, silver_tests );
 equalityTest( "abc" != "ABC", true, Boolean, silver_tests );
+equalityTest( !("abc" < "abd"), false, Boolean, silver_tests );
+equalityTest( !("abc" > "abd"), true, Boolean, silver_tests );
+equalityTest( !("abc" <= "abc"), false, Boolean, silver_tests );
+equalityTest( !("abc" >= "abd"), true, Boolean, silver_tests );
 
 -- Casting floats and ints should compile correctly to objects, not primitives
 -- (previously mostly worked due to autoboxing, but exposed when doing immediate equality checks with the cast on the left-hand side)

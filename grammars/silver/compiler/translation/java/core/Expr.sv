@@ -651,7 +651,7 @@ top::Expr ::= e1::Expr '>' e2::Expr
     case e1.finalType of
     | intType() -> s"((int)${e1.translation} > ${e2.translation})"
     | floatType() -> s"((float)${e1.translation} > ${e2.translation})"
-    | stringType() -> s"(${e1.translation}).toString().compareTo(${e2.translation}.toString()) > 0"
+    | stringType() -> s"((${e1.translation}).toString().compareTo(${e2.translation}.toString()) > 0)"
     | _ -> forward.translation
     end;
   top.lazyTranslation = wrapThunk(top.translation, top.frame.lazyApplication);
@@ -663,7 +663,7 @@ top::Expr ::= e1::Expr '<' e2::Expr
     case e1.finalType of
     | intType() -> s"((int)${e1.translation} < ${e2.translation})"
     | floatType() -> s"((float)${e1.translation} < ${e2.translation})"
-    | stringType() -> s"(${e1.translation}).toString().compareTo(${e2.translation}.toString()) < 0"
+    | stringType() -> s"((${e1.translation}).toString().compareTo(${e2.translation}.toString()) < 0)"
     | _ -> forward.translation
     end;
   top.lazyTranslation = wrapThunk(top.translation, top.frame.lazyApplication);
@@ -675,7 +675,7 @@ top::Expr ::= e1::Expr '>=' e2::Expr
     case e1.finalType of
     | intType() -> s"((int)${e1.translation} >= ${e2.translation})"
     | floatType() -> s"((float)${e1.translation} >= ${e2.translation})"
-    | stringType() -> s"(${e1.translation}).toString().compareTo(${e2.translation}.toString()) >= 0"
+    | stringType() -> s"((${e1.translation}).toString().compareTo(${e2.translation}.toString()) >= 0)"
     | _ -> forward.translation
     end;
   top.lazyTranslation = wrapThunk(top.translation, top.frame.lazyApplication);
@@ -687,7 +687,7 @@ top::Expr ::= e1::Expr '<=' e2::Expr
     case e1.finalType of
     | intType() -> s"((int)${e1.translation} <= ${e2.translation})"
     | floatType() -> s"((float)${e1.translation} <= ${e2.translation})"
-    | stringType() -> s"(${e1.translation}).toString().compareTo(${e2.translation}.toString()) <= 0"
+    | stringType() -> s"((${e1.translation}).toString().compareTo(${e2.translation}.toString()) <= 0)"
     | _ -> forward.translation
     end;
   top.lazyTranslation = wrapThunk(top.translation, top.frame.lazyApplication);
