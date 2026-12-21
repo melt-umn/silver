@@ -39,6 +39,7 @@ tar -zcvf $SV.tar.gz \
  $SV/grammars/silver/regex/ \
  $SV/grammars/silver/rewrite/ \
  $SV/grammars/silver/testing/ \
+ $SV/grammars/silver/util/array/ \
  $SV/grammars/silver/util/cmdargs/ \
  $SV/grammars/silver/util/deque/ \
  $SV/grammars/silver/util/treemap/ \
